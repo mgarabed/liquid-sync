@@ -5,7 +5,7 @@ type: feature
 status: draft
 risk: low
 tier: 
-priority: P2
+priority: P0
 author: Mike Garabedian
 created: 2026-11-21
 branch: 
