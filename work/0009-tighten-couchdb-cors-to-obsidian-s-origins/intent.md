@@ -5,7 +5,7 @@ type: feature
 status: draft
 risk: low
 tier: 
-priority: P3
+priority: P4
 author: Mike Garabedian
 created: 2026-11-22
 branch: 
@@ -16,6 +16,8 @@ depends: 0003
 # Intent: Tighten CouchDB CORS to Obsidian's origins
 
 ## Problem
+Parked 2026-11-28: not on the path to milestone M0 or M1 (see 0020). Pick it up after the first real vault is planned.
+
 0003 starts with CORS origins = * so LiveSync connects easily; restrict it to Obsidian's desktop and mobile origins (app://obsidian.md, capacitor://localhost, http://localhost) once sync works, so other web pages can't use stored credentials against CouchDB.
 
 ## Proposed outcome

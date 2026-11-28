@@ -5,7 +5,7 @@ type: feature
 status: draft
 risk: low
 tier: 
-priority: P2
+priority: P4
 author: Mike Garabedian
 created: 2026-11-26
 branch: 
@@ -16,6 +16,8 @@ depends: 0005, 0012
 # Intent: Add liquid-sync doctor v1
 
 ## Problem
+Parked 2026-11-28: not on the path to milestone M0 or M1 (see 0020). Pick it up after the first real vault is planned.
+
 Phase 2: doctor checks TLS validity, CouchDB config drift (scripts/check-couchdb-config) and per-vault doc counts, exiting non-zero on a problem; leave room for ADR 0002's per-stage archiver lag checks in Phase 3.
 
 ## Proposed outcome
