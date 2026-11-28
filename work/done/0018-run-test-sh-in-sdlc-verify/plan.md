@@ -11,7 +11,7 @@ from: spec.md
 - `test/run-tests.sh` (new) — the runner's own test, against temp dirs of fake tests (0018 AC1).
 - `.sdlc/config.toml` (edit) — one step, `{ name = "tests", run = "scripts/run-tests" }`, after `quadlets` (0018 R7).
 - `CLAUDE.md` (edit) — the Testing section: how to add a test, and the rule that tests must be safe to run at any time (0018 R6).
-- `work/0018-run-test-sh-in-sdlc-verify/plan.md` (edit) — ticks and any departures.
+- `work/done/0018-run-test-sh-in-sdlc-verify/plan.md` (edit) — ticks and any departures.
 
 ## Order of work
 - [x] 1. **Write `test/run-tests.sh` first**, mode 0755, bash with `set -euo pipefail`. Follow `test/liquid-sync-init.sh`'s shape:
