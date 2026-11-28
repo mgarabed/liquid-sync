@@ -8,8 +8,9 @@ tier:
 priority: P1
 author: Mike Garabedian
 created: 2026-11-28
-branch:
-pr:
+branch: 
+pr: 
+depends: 0005
 ---
 # Intent: Archiver spike by hand: LiveSync CLI to files to git commits
 
