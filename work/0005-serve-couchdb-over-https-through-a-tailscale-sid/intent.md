@@ -15,43 +15,60 @@ depends: 0003, 0010, 0011
 # Intent: Sync a Mac and an iPhone over HTTPS through svc:liquid-sync
 
 ## Problem
-Clients need a stable private HTTPS hostname that doesn't change when the stack moves to another host. Today CouchDB is reachable only on `127.0.0.1:5984`. The Mac can sync over localhost, but the iPhone can't reach CouchDB at all. That leaves Phase 1's "a Mac and an iPhone sync a test vault both ways" unfinished (plan Phase 1, first step 4).
+Milestone M0 is "a Mac and an iPhone sync a test vault over HTTPS and a git commit of its files appears". This item is its first half. The Mac has synced over localhost since 0003, but the iPhone can't reach CouchDB at all, and LiveSync on iOS needs HTTPS.
 
-Rescoped 2026-11-26 after homelab ADR 0005 (accepted 2026-11-26). liquid-sync is now published as the Tailscale Service `svc:liquid-sync` at `https://liquid-sync.<tailnet>.ts.net` on port 443. The host's own `tailscale serve` terminates TLS and forwards to `127.0.0.1:5984`. The homelab repo owns publishing: which hosts advertise the Service, the serve config, and the tailnet policy. The stack only has to bind CouchDB to 127.0.0.1, which it already does. The earlier design, a Tailscale sidecar with its own `liquid-sync-dev` node, is dropped. That removes the auth key, the state volume and the userspace-serve proof.
+Rescoped 2026-11-28. This item used to wait for the host tool to install the bundle. The host tool isn't finished, and waiting for it has kept the project from its first end-to-end run for a week. So this run is done **by hand**, in one guided session, with the owner running each host command. It proves the bundle, the Service and the phone before any more is built on them. The host tool's install replaces the hand install later.
 
-A Mac signed in as a user can't host a Service, so local development stays on localhost. The end-to-end test runs against the production Pi, the first Service host.
+The stack's endpoint is unchanged: the Tailscale Service `svc:liquid-sync` at `https://liquid-sync.<tailnet>.ts.net` on 443, with the host's own `tailscale serve` forwarding to `127.0.0.1:5984`. The tailnet policy already lets the owner's devices reach the Service on 443 and nothing else on the host but SSH, so the Service form is the one that works.
 
 ## Proposed outcome
-- The first real install of 0011's bundle: the host tool, following the contract in ADR 0003, brings CouchDB up rootless on the production Pi (Fedora IoT, arm64, SELinux) with a throwaway vault. 0011 closed on its bundle checks and handed this run over.
-- `https://liquid-sync.<tailnet>.ts.net` serves CouchDB from the production Pi with a valid Tailscale certificate. It is reachable from the owner's devices on 443 only.
-- The first live check of what homelab ADR 0005 provides: the Pi advertises `svc:liquid-sync`, its serve config forwards 443 to `127.0.0.1:5984`, and other ports on the Service are refused (handed over from 0010).
-- The Mac's test vault syncs over that URL instead of localhost.
-- The test vault on an iPhone syncs live with the Mac in both directions, both going through the Pi (Phase 1 done).
-- `docs/runbooks/local-sync-test.md` covers the HTTPS and iPhone steps, and says that local development on the Mac stays on `http://127.0.0.1:5984`.
+- CouchDB runs rootless on the production Pi (Fedora IoT, arm64, SELinux) from `deploy/quadlets/` as committed, installed by hand, with a throwaway vault.
+- `https://liquid-sync.<tailnet>.ts.net` serves it with a valid certificate. From the Mac: an unauthenticated `/_up` returns 401, an authenticated one returns ok, and port 5984 on the host is refused.
+- The Mac's test vault syncs over that URL, and the test vault on the iPhone syncs live with it in both directions.
+- `docs/runbooks/local-sync-test.md` gains the HTTPS and iPhone steps, and a short "hand install" section: every piece of host state this session created and the commands that remove it.
+- Whatever only a real host shows (SELinux labels, cgroup limits, linger) is fixed in the session if it blocks the sync, or listed once under "harden later" in the PR.
 
 ## Affected users and systems
-- The owner's Mac and iPhone, on the tailnet, using the test vault from `test/fixtures/` only.
-- The production Pi, running the stack deployed by 0011 (this item depends on it).
-- `docs/runbooks/local-sync-test.md`, and `README.md` where it describes how the stack is published.
-- `compose.yaml` is expected to stay as it is: CouchDB already binds only to `127.0.0.1:5984`. If the test shows that a change is needed, the change follows ADR 0001's compose rules.
-- The tailnet: the Service, its host tag and its policy. homelab ADR 0005 provides these, tracked by 0010.
+- The owner's Mac and iPhone, on the tailnet, with the fixture vault only.
+- The production Pi: a service user's quadlet directory, `couchdb.env`, a named volume, and the host's serve config for `svc:liquid-sync`.
+- `docs/runbooks/local-sync-test.md`, and README where it says how the stack is published.
+- `compose.yaml` and `deploy/quadlets/` are expected to stay as they are. If the host shows a change is needed, it follows ADR 0001's compose rules and `scripts/check-quadlets --write`.
 
 ## Constraints
-- This repo never runs `tailscale` and never controls tailscaled. The liquid-sync service user holds no Tailscale credentials. Publishing belongs to the homelab repo.
-- CouchDB stays bound to loopback on the host. The tailnet reaches it only through the host's `tailscale serve` on `svc:liquid-sync`. There is no Funnel.
-- No sidecar. Under the host bundle contract (ADR 0003, added by 0016), the stack exposes only `127.0.0.1:5984`, and the host publishes `svc:liquid-sync`.
-- No secret (CouchDB credentials, setup URI) appears in logs, the runbook or commits. The runbook writes the tailnet name as `<tailnet>`.
-- Test against the throwaway vault only, never a real vault. No step may risk data on a client device.
+- The owner runs every host command; the session explains each one first and reads its output. Ask before any SSH.
+- This is a deliberate, recorded exception to "no pets": hand-made host state, test data only, listed with its teardown. No real vault touches it.
+- No `rm` by hand on the host outside `/tmp`; containers and volumes are removed with podman.
+- `couchdb.env` is written on the host from `couchdb.env.example` with a generated password. The password, the test user's password, the passphrase and any setup URI never appear in the session output, the runbook, the PR or a commit. The runbook writes the tailnet name as `<tailnet>`.
+- CouchDB stays bound to loopback. No Funnel, no other published port.
+- No step may risk data on a client device: the phone gets a new, empty vault that fetches from the remote.
 
 ## Out of scope
-- Tailnet prerequisites: MagicDNS, HTTPS certificates, the `tag:server` tag, advertising `svc:liquid-sync`, and the policy. These belong to homelab ADR 0005 and are tracked by 0010.
-- Deploying the stack to the Pi. That is 0011, which this item depends on.
-- Tightening CORS (0009), the CLI (Phase 2), setup URIs and QR codes, and real vaults.
-- Serving the Mac's local stack over the tailnet.
-- Moving the Service between hosts (Phase 5).
+- The host tool, its service user and its env-file rendering. This session stands in for them once.
+- The archiver (0019, the second half of M0), `vault add`, setup URIs and QR codes, CORS changes, real vaults.
+- Serving the Mac's local stack over the tailnet. Local development stays on `http://127.0.0.1:5984`.
 
 ## Open questions
 - [x] Does keeping the `127.0.0.1:5984` host port still make sense once HTTPS works? — Yes. It is what the host's `tailscale serve` forwards to, and local scripts like `check-couchdb-config` use it too.
+- [ ] Which user runs the hand install: a throwaway service user with lingering (closest to the contract in ADR 0003), or the owner's own user (fewer steps)? Decide at the start of the session.
+- [ ] Does the Service need defining in the Tailscale admin console before the host can advertise it? The session checks first.
 
 ## Tier
-high — this is the first time CouchDB is reachable from other devices on the tailnet, even though the homelab repo owns the exposure. The rescope removed the earlier reasons (a new node, an auth key and node state), so standard may be enough.
+small — the diff is the runbook and a README line. It was `high` when the item added a tailnet node and an auth key; the exposure is now the host repo's Service and policy, which already exist, and the data is a throwaway vault. Choose `high` at the accept if you want the build to pause after each step.
+
+## Checks
+- `sdlc verify` passes.
+- The PR records, without secrets: the 401 and ok `/_up` results over HTTPS, the refused 5984, the Mac sync, a phone edit arriving on the Mac and a Mac edit arriving on the phone.
+- `scripts/check-couchdb-config` passes against the host's CouchDB.
+- The runbook's hand-install section lists every piece of host state and its teardown.
+- `git diff main | grep -iE 'password|passphrase|ts\.net'` shows only placeholders.
+
+## Order of work
+- [ ] 1. Pre-flight on the Pi: Podman version (5.5 or later), the chosen user, lingering, and that nothing listens on 5984.
+- [ ] 2. Copy `deploy/quadlets/` from this checkout to the user's quadlet directory, write `couchdb.env` there, reload the user manager and start the unit.
+- [ ] 3. Check it on the host: authenticated `/_up`, then `scripts/check-couchdb-config`.
+- [ ] 4. Publish: confirm the Service is defined and the host may advertise it, then run `tailscale serve --service=svc:liquid-sync --https=443 http://127.0.0.1:5984` (check the exact form against `tailscale serve --help` on the host first).
+- [ ] 5. From the Mac: the 401, the ok and the refused-port checks over the Service URL.
+- [ ] 6. Create the test database and user with the runbook's steps, then point the Mac's test vault at the HTTPS URL and sync.
+- [ ] 7. iPhone: new empty vault, install LiveSync, connect, fetch from remote, then one edit in each direction.
+- [ ] 8. Write the runbook sections and the README line; record results in the PR.
+- [ ] 9. Run `sdlc verify`. Leave the hand install running for 0019.
