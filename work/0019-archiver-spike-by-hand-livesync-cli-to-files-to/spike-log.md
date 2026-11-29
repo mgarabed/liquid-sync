@@ -65,3 +65,27 @@ turns these into ADR 0002's measured results. No secrets, no tailnet name.
 - Memory at idle after start (`podman stats --no-stream`): `ls0019-cli`
   72.1 MB, `ls0019-git` 0.55 MB, `liquid-sync-couchdb` 88.3 MB of its
   536.9 MB limit. CPU 5.9 % / 0.2 % / 2.7 %.
+
+## Step 4: checks
+
+- **Writes since the fetch** (phone README edit, daemon start): `update_seq`
+  169 → 181, `doc_count` 104 → 111 (the phone's new chunks and Metadata
+  revision). Every CLI request (from `10.89.0.6`) other than a read was a
+  `_local` PUT: the milestone (0-41 → 0-45) and two replication checkpoints
+  (`nx0O…` 0-2 → 0-7, new `klUp…` 0-13), the checkpoints rewritten every
+  couple of seconds while changes flowed.
+- **`diff -r`** (Mac vault against an `scp -r` copy of the Pi's output,
+  excluding `.obsidian` and `.DS_Store`): only
+  `.liquid-sync-fixture-copy`, the hidden marker `scripts/fixture-vault`
+  writes, which LiveSync doesn't sync. Clean otherwise, including the
+  non-ASCII names.
+- **Delete** of `Notes/Garden/Seed Library/Tomato varieties.md` in the Mac's
+  Obsidian: the daemon removed it from the output folder; its now-empty
+  folders stayed, as on the Mac. Commit `fc451f0` (14 deletions).
+  `update_seq` 181 → 182, `doc_count` 111, `doc_del_count` 0: LiveSync
+  marks the Metadata deleted rather than deleting the CouchDB document.
+  `diff -r` after the delete: clean (same marker only).
+- **Memory after the activity**: `ls0019-cli` 84.0 MB, `ls0019-git`
+  0.83 MB, `liquid-sync-couchdb` 88.4 MB of 536.9 MB.
+- **Milestone and checkpoints after the delete**: milestone 0-47,
+  `klUp…` 0-14, `nx0O…` 0-8. The clients' own checkpoints moved too.

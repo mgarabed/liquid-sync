@@ -90,7 +90,7 @@ Consequences).
 | Option | Server-side, no client | Goal 2 output | E2EE and obfuscation | amd64 + arm64 image | Rootless, podlet | Memory vs 1 GB | Maintenance | Licence, consumed as | Pinned by | Cost of a LiveSync change |
 |---|---|---|---|---|---|---|---|---|---|---|
 | (a) Headless Obsidian | Yes, but runs a whole desktop app | Yes, via Obsidian Git | Yes, the plugin itself | Yes, 1218 MB arm64 | Plausible (s6, PUID) but untested | Fails: 1 GB shm asked, reports of more than 2 GB | LinuxServer weekly; Obsidian Git monthly | GPL-3.0 image scripts, Obsidian free for any use; a pulled image | Image tag plus plugin files in `.obsidian/` | Update plugin files by hand to match clients |
-| (b) LiveSync CLI | Yes | Yes, with our git committer | Yes, same core as the plugin | Yes, 92 MB arm64 | Yes: a plain Node image, one process | Likely under 512 MB, plus CouchDB's mirror overhead (inferred; gate) | Plugin author, released with every plugin release | MIT; a pulled image | Exact tag plus digest, bumped by commit | None by us: same release as the plugin |
+| (b) LiveSync CLI | Yes | Yes, with our git committer | Yes, same core as the plugin | Yes, 92 MB arm64 | Yes: a plain Node image, one process | Likely under 512 MB, plus CouchDB's mirror overhead (inferred; gate). 0019 measured 84 MB on the fixture vault | Plugin author, released with every plugin release | MIT; a pulled image | Exact tag plus digest, bumped by commit | None by us: same release as the plugin |
 | (c) Custom reader | Yes | Yes | Only if we track commonlib | Ours to build | Yes | Smallest | Ours | MIT commonlib; vendored or reimplemented | Our code | Read and port every format change |
 | (d) Differential ZIP | No: client only | No: ZIPs | Sidesteps it: works on decrypted vault | None: an Obsidian plugin | n/a | n/a on server | Plugin author, monthly | MIT; installed on clients | Plugin version on clients | None to the archive |
 
@@ -287,6 +287,8 @@ All sources were read on 2026-11-26. Labels: `documented` (the project's
 own docs or
 README say so), `read in source` (seen in code, CI config, registry manifests
 or issue threads), `inferred` (my reading, not stated anywhere).
+Amended 2026-11-29 (0019): a fourth label, `measured` (run by hand on the
+production Pi), replaces `inferred` where 0019 tested the claim.
 
 ### Option (b): bridges and CLIs
 
@@ -306,7 +308,7 @@ Candidates found by following every tool linked from the LiveSync README and
 - Runtime: Node.js 22.22 or later. Dependencies include PouchDB 9 with the LevelDB adapter, chokidar and werift (WebRTC) ([package.json](https://github.com/vrtmrz/obsidian-livesync/blob/main/src/apps/cli/package.json), read 2026-11-26). `read in source`
 - Image: `ghcr.io/vrtmrz/livesync-cli`, built on `node:22-slim`, entrypoint `livesync-cli`, data volume `/data` ([Dockerfile](https://github.com/vrtmrz/obsidian-livesync/blob/main/src/apps/cli/Dockerfile), read 2026-11-26). CI builds amd64 and arm64 on native runners and publishes one multi-platform index; stable releases get `<version>-cli`, `<major.minor>-cli`, `latest` and a SHA tag ([cli-docker.yml](https://github.com/vrtmrz/obsidian-livesync/blob/main/.github/workflows/cli-docker.yml), read 2026-11-26). `read in source`
 - Registry check: `1.0.52-cli` resolves to index `sha256:cf9c28ca544e5e84e8825185a81032559c5503ad812c6cd66be4a714bca78a4f` with amd64 and arm64 manifests; the arm64 image is 91.8 MB compressed ([ghcr.io/vrtmrz/livesync-cli](https://github.com/vrtmrz/obsidian-livesync/pkgs/container/livesync-cli), registry API read 2026-11-26). `read in source`
-- Memory: nothing documented. A Node process holding PouchDB/LevelDB for a vault under 500 MB should sit under 512 MB; CouchDB's extra load from a mirror database per vault isn't estimated. `inferred`
+- Memory: nothing documented. A Node process holding PouchDB/LevelDB for a vault under 500 MB should sit under 512 MB; CouchDB's extra load from a mirror database per vault isn't estimated. `inferred`. Amended 2026-11-29 (0019): `measured` on the fixture vault only, see [Measured in 0019](#measured-in-0019).
 - Secrets on disk: the README's settings example stores `"passphrase"` in `.livesync/settings.json`, and an interrupted reconstruction record "can contain settings and credentials; protect it like the settings file" ([CLI README](https://github.com/vrtmrz/obsidian-livesync/blob/main/src/apps/cli/README.md), read 2026-11-26). `documented`
 - Open issues touching data safety and storage (read 2026-11-26, `read in source`):
   - [#1143](https://github.com/vrtmrz/obsidian-livesync/issues/1143) (opened 2026-08-27, read 2026-11-26): the daemon's startup scan deleted 76 documents from CouchDB because a partially warmed file cache truncated the listing. The maintainer says the fix shipped in 1.0.29; the issue is still open. `read in source`
@@ -317,10 +319,10 @@ Candidates found by following every tool linked from the LiveSync README and
 - Supported LiveSync versions: released in lockstep with the plugin from the same source tree and shared core (`@vrtmrz/livesync-commonlib`), so a CLI tag matches the plugin of the same number. `inferred` from the tagging above.
 - Takeaway: every data-loss report above comes from the CLI *writing* (the daemon's file watcher or a rebuild). An archiver only needs remote → local. `inferred`
 - `sync` calls `replicateUserInitiated` and `daemon` calls `replicateUnattended`, then restores live sync and file watching; `mirror` is the scan done during database preparation ([commands/runCommand.ts](https://github.com/vrtmrz/obsidian-livesync/blob/main/src/apps/cli/commands/runCommand.ts), read 2026-11-26). Neither has a pull-only switch. `read in source`
-- Remote writes the CLI makes even when no file changes: the Milestone (`_local/obsidian_livesync_milestone`, "accepted Nodes, locking …") and Node information are `_local` documents, and "do not replicate like ordinary Metadata and Chunks"; the PBKDF2 salt is in `_local/obsidian_livesync_sync_parameters` ([datastructure.md](https://github.com/vrtmrz/obsidian-livesync/blob/main/docs/datastructure.md), read 2026-11-26). `documented`. That the CLI writes its node into the remote Milestone, as the plugin does, is `inferred` from the "not yet accepted" error in `runCommand.ts` (read 2026-11-26).
+- Remote writes the CLI makes even when no file changes: the Milestone (`_local/obsidian_livesync_milestone`, "accepted Nodes, locking …") and Node information are `_local` documents, and "do not replicate like ordinary Metadata and Chunks"; the PBKDF2 salt is in `_local/obsidian_livesync_sync_parameters` ([datastructure.md](https://github.com/vrtmrz/obsidian-livesync/blob/main/docs/datastructure.md), read 2026-11-26). `documented`. That the CLI writes its node into the remote Milestone, as the plugin does, is `inferred` from the "not yet accepted" error in `runCommand.ts` (read 2026-11-26). Amended 2026-11-29 (0019): `measured`, it does, and it writes replication checkpoints too. The Milestone's id is `_local/obsydian_livesync_milestone` (sic). See [Measured in 0019](#measured-in-0019).
 - File times: commonlib's Node storage sets file times with `utimes` ([src/platform/node/storage.ts](https://github.com/vrtmrz/livesync-commonlib/blob/main/src/platform/node/storage.ts), read 2026-11-26). `read in source`. So files the CLI writes carry the database's mtime, and the mirror scan's "storage newer" branch shouldn't fire on a folder nobody edits. `inferred`
-- Path obfuscation and the ID key: the CLI's settings are commonlib's full `ObsidianLiveSyncSettings`, built from `createNewVaultSettings()` ([cliSettingsDefaults.ts](https://github.com/vrtmrz/obsidian-livesync/blob/main/src/apps/cli/cliSettingsDefaults.ts), read 2026-11-26), and a setup URI is applied with `setup`. `read in source`. That obfuscated vaults then decode correctly is `inferred` (a Phase 3 gate).
-- Deletions: `mirror` "does not respect file deletions" and skips deleted and conflicted entries; `daemon` follows the `_changes` feed ([CLI README](https://github.com/vrtmrz/obsidian-livesync/blob/main/src/apps/cli/README.md), read 2026-11-26). `documented`. That `daemon` removes a file from the output folder when a client deletes it, as the plugin does, is `inferred` (a Phase 3 gate).
+- Path obfuscation and the ID key: the CLI's settings are commonlib's full `ObsidianLiveSyncSettings`, built from `createNewVaultSettings()` ([cliSettingsDefaults.ts](https://github.com/vrtmrz/obsidian-livesync/blob/main/src/apps/cli/cliSettingsDefaults.ts), read 2026-11-26), and a setup URI is applied with `setup`. `read in source`. That obfuscated vaults then decode correctly is `inferred` (a Phase 3 gate). Amended 2026-11-29 (0019): `measured`, they decode, but only once the ID key is stored encrypted. See [Measured in 0019](#measured-in-0019).
+- Deletions: `mirror` "does not respect file deletions" and skips deleted and conflicted entries; `daemon` follows the `_changes` feed ([CLI README](https://github.com/vrtmrz/obsidian-livesync/blob/main/src/apps/cli/README.md), read 2026-11-26). `documented`. That `daemon` removes a file from the output folder when a client deletes it, as the plugin does, is `inferred` (a Phase 3 gate). Amended 2026-11-29 (0019): `measured`, it does. See [Measured in 0019](#measured-in-0019).
 
 **LiveSync Bridge**
 
@@ -515,3 +517,59 @@ Other consequences:
   dropped), or if LiveSync's archive-relevant format moves to a separate,
   stable API.
 - A wrong decision here is superseded by a new ADR, not edited.
+
+## Measured in 0019
+
+Added 2026-11-29. Work item 0019 ran the CLI by hand on the production Pi
+(Pi 4, 8 GB, Fedora IoT, arm64, SELinux enforcing, rootless Podman 5.8)
+against 0005's test vault: the fixture vault, LiveSync 1.0.52 on a Mac and an
+iPhone, E2EE on, Obfuscate Properties on, the default random ID key. The CLI
+was `1.0.52-cli` at the pinned digest, run as the CouchDB user, reading the
+vault database directly as its client user, not through a mirror. Output went
+to a bind-mounted folder, and a shell loop in `alpine/git:2.54.0` committed it
+every 10 seconds. It doesn't decide anything new. It turns four `inferred`
+claims into `measured` ones, and it doesn't pass any gate in Consequences on
+its own: those need the archiver item's mirror, users and containers.
+
+- **E2EE and obfuscated paths decode: measured.** `fetch --force` into an
+  empty folder wrote all seven fixture files, including a nested folder, a
+  PNG, a PDF and the non-ASCII names `Crème brûlée.md` and `Ideas 💡.md`.
+  `diff -r` against the Mac's vault, ignoring `.obsidian`, `.DS_Store` and
+  the fixture script's hidden marker file, was clean, before and after a
+  delete. One catch: with `idDerivationVersion: 1`, the CLI refuses a
+  plain `idDerivationKey` in `settings.json`, and fails at start with only
+  "Self-hosted LiveSync cannot be initialised". The key has to be stored as
+  `encryptedIdDerivationKey`, encrypted with the configuration passphrase.
+  With `configPassphraseStore` left empty that passphrase is the fixed
+  string `"*"` (commonlib 0.7.0, `SettingService.getPassphrase`), so it
+  obscures the key rather than protecting it, and `settings.json` stays a
+  secret. `vault add` has to write the key in that form, or apply a setup
+  URI without putting it in argv.
+- **A file deleted on a client: measured.** With `daemon` running, a note
+  deleted in the Mac's Obsidian left the output folder within one loop
+  tick, and the loop committed the delete. Its empty parent folders stayed,
+  as they did on the Mac, and git doesn't track them. LiveSync marks the
+  Metadata deleted, so CouchDB's `doc_del_count` stayed 0.
+- **What the CLI writes to the vault database: measured.** Across a fetch,
+  a daemon start, a phone edit and a delete, `update_seq` and `doc_count`
+  moved only for the clients' own changes. Every CLI request that wasn't a
+  read was a `_local` PUT: the Milestone (its node registration, several
+  PUTs per start) and two replication checkpoints of its own, rewritten
+  every few seconds while changes flowed. `_local` documents don't
+  replicate, so on a mirror these writes stay in the mirror. They are the
+  writes drift detection has to ignore.
+- **Memory: measured, on the fixture vault only.** `podman stats`: the CLI
+  daemon at 72 MB idle and 84 MB after the edit and the delete; the git
+  loop under 1 MB; CouchDB at 88 MB of its 512 MiB limit throughout, with
+  the CLI as one more replication client. That supports the estimate but is
+  not the Consequences memory gate, which needs the largest real vault and
+  the intended vault count.
+- **Image:** `arm64`, 301.5 MB uncompressed (the 92 MB above is compressed),
+  digest as pinned.
+
+Also seen, not gated: the daemon's startup scan pushed nothing from a
+folder it had written itself, which supports the file-times claim in
+Evidence. The output folder bind-mounted `:z` into the CLI and read-only
+into the git container worked rootless under SELinux. That was a bind
+mount, not the named volume D1 plans, so the "Unattended start and
+isolation" gate still stands.
