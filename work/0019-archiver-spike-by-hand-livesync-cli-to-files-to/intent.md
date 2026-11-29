@@ -45,7 +45,7 @@ ADR 0002 chose the LiveSync CLI as the archiver from reading alone: 0007 made tr
 - The archiver service, its quadlet, the debounce, the push to a remote, `doctor`.
 
 ## Open questions
-- [ ] Run the CLI as the same user as the hand-installed CouchDB, or a second throwaway user?
+- [x] Run the CLI as the same user as the hand-installed CouchDB, or a second throwaway user? — The same user (decided 2026-11-29): it can join CouchDB's rootless network and reach `liquid-sync-couchdb:5984`; a second user would have to go through the Service URL and add host state.
 
 ## Tier
 small — the diff is ADR 0002's results only.
@@ -57,7 +57,7 @@ small — the diff is ADR 0002's results only.
 - No passphrase, password or setup URI in the diff or the PR.
 
 ## Order of work
-- [ ] 1. Pull the pinned CLI image on the Pi and note its size and architecture.
+- [x] 1. Pull the pinned CLI image on the Pi and note its size and architecture.
 - [ ] 2. Write the CLI's settings for the test vault on the host and run it once, files to a folder.
 - [ ] 3. `git init` the folder and run the commit loop; edit a note on the phone and watch the commit arrive.
 - [ ] 4. Run the checks: `diff -r` against the Mac's folder, delete a file on a client, read memory with `podman stats`, compare the database's `update_seq` and `_local` docs before and after.
