@@ -11,6 +11,7 @@ created: 2026-11-21
 branch: 
 pr: 
 depends: 0003, 0010, 0011
+milestone: on
 ---
 # Intent: Sync a Mac and an iPhone over HTTPS through svc:liquid-sync
 
