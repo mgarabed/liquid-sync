@@ -98,3 +98,7 @@ turns these into ADR 0002's measured results. No secrets, no tailnet name.
 Decided 2026-11-29: keep 0005's stack (CouchDB, `svc:liquid-sync`, test
 vault) as the archiver item's test bed; remove the spike's containers,
 images and `/tmp/ls0019`. The Mac's `/tmp/ls0019-vault` copy was removed.
+- Pi teardown done: `podman rm -f` both containers, `podman rmi` both
+  images, `rm -rf /tmp/ls0019`. Only `liquid-sync-couchdb` remains. The git
+  loop (`sh` as PID 1, no trap) ignored SIGTERM and was SIGKILLed after
+  10 s: the committer needs a trap or `--init`.
