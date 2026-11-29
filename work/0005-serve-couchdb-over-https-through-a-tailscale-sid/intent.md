@@ -2,9 +2,9 @@
 id: 0005
 title: Sync a Mac and an iPhone over HTTPS through svc:liquid-sync
 type: feature
-status: draft
+status: planned
 risk: low
-tier: 
+tier: small
 priority: P0
 author: Mike Garabedian
 created: 2026-11-21
