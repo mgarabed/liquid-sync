@@ -2,9 +2,9 @@
 id: 0019
 title: Archiver spike by hand: LiveSync CLI to files to git commits
 type: feature
-status: draft
+status: planned
 risk: low
-tier: 
+tier: small
 priority: P1
 author: Mike Garabedian
 created: 2026-11-28
