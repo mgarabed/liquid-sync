@@ -2,16 +2,17 @@
 id: 0019
 title: Archiver spike by hand: LiveSync CLI to files to git commits
 type: feature
-status: planned
+status: building
 risk: low
 tier: small
 priority: P1
 author: Mike Garabedian
 created: 2026-11-28
-branch: 
+branch: work/0019-archiver-spike-by-hand-livesync-cli-to-files-to
 pr: 
 depends: 0005
 milestone: on
+started: 2026-11-29T19:55:30+00:00
 ---
 # Intent: Archiver spike by hand: LiveSync CLI to files to git commits
 
