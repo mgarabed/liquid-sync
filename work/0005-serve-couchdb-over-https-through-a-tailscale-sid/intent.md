@@ -73,4 +73,4 @@ small — the diff is the runbook and a README line. It was `high` when the item
 - [x] 6. Create the test database and user with the runbook's steps, then point the Mac's test vault at the HTTPS URL and sync.
 - [x] 7. iPhone: new empty vault, install LiveSync, connect, fetch from remote, then one edit in each direction.
 - [x] 8. Write the runbook sections and the README line; record results in the PR.
-- [ ] 9. Run `sdlc verify`. Leave the hand install running for 0019.
+- [x] 9. Run `sdlc verify`. Leave the hand install running for 0019.
