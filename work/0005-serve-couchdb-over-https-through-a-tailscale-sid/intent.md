@@ -51,7 +51,7 @@ The stack's endpoint is unchanged: the Tailscale Service `svc:liquid-sync` at `h
 
 ## Open questions
 - [x] Does keeping the `127.0.0.1:5984` host port still make sense once HTTPS works? — Yes. It is what the host's `tailscale serve` forwards to, and local scripts like `check-couchdb-config` use it too.
-- [ ] Which user runs the hand install: a throwaway service user with lingering (closest to the contract in ADR 0003), or the owner's own user (fewer steps)? Decide at the start of the session.
+- [x] Which user runs the hand install: a throwaway service user with lingering (closest to the contract in ADR 0003), or the owner's own user (fewer steps)? — The owner's own user (decided 2026-11-29): fewer steps; teardown is listed in the runbook.
 - [ ] Does the Service need defining in the Tailscale admin console before the host can advertise it? The session checks first.
 
 ## Tier
@@ -65,8 +65,8 @@ small — the diff is the runbook and a README line. It was `high` when the item
 - `git diff main | grep -iE 'password|passphrase|ts\.net'` shows only placeholders.
 
 ## Order of work
-- [ ] 1. Pre-flight on the Pi: Podman version (5.5 or later), the chosen user, lingering, and that nothing listens on 5984.
-- [ ] 2. Copy `deploy/quadlets/` from this checkout to the user's quadlet directory, write `couchdb.env` there, reload the user manager and start the unit.
+- [x] 1. Pre-flight on the Pi: Podman version (5.5 or later), the chosen user, lingering, and that nothing listens on 5984.
+- [x] 2. Copy `deploy/quadlets/` from this checkout to the user's quadlet directory, write `couchdb.env` there, reload the user manager and start the unit.
 - [ ] 3. Check it on the host: authenticated `/_up`, then `scripts/check-couchdb-config`.
 - [ ] 4. Publish: confirm the Service is defined and the host may advertise it, then run `tailscale serve --service=svc:liquid-sync --https=443 http://127.0.0.1:5984` (check the exact form against `tailscale serve --help` on the host first).
 - [ ] 5. From the Mac: the 401, the ok and the refused-port checks over the Service URL.
