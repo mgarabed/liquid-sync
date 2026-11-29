@@ -52,7 +52,7 @@ The stack's endpoint is unchanged: the Tailscale Service `svc:liquid-sync` at `h
 ## Open questions
 - [x] Does keeping the `127.0.0.1:5984` host port still make sense once HTTPS works? — Yes. It is what the host's `tailscale serve` forwards to, and local scripts like `check-couchdb-config` use it too.
 - [x] Which user runs the hand install: a throwaway service user with lingering (closest to the contract in ADR 0003), or the owner's own user (fewer steps)? — The owner's own user (decided 2026-11-29): fewer steps; teardown is listed in the runbook.
-- [ ] Does the Service need defining in the Tailscale admin console before the host can advertise it? The session checks first.
+- [x] Does the Service need defining in the Tailscale admin console before the host can advertise it? — Yes (2026-11-29). Without it the host had nothing to advertise. Once defined (name only, `tcp:443`, no tag, since the policy grants `svc:liquid-sync` by name), `sudo tailscale serve --service=...` advertised it and it served with no separate approval click.
 
 ## Tier
 small — the diff is the runbook and a README line. It was `high` when the item added a tailnet node and an auth key; the exposure is now the host repo's Service and policy, which already exist, and the data is a throwaway vault. Choose `high` at the accept if you want the build to pause after each step.
@@ -67,9 +67,9 @@ small — the diff is the runbook and a README line. It was `high` when the item
 ## Order of work
 - [x] 1. Pre-flight on the Pi: Podman version (5.5 or later), the chosen user, lingering, and that nothing listens on 5984.
 - [x] 2. Copy `deploy/quadlets/` from this checkout to the user's quadlet directory, write `couchdb.env` there, reload the user manager and start the unit.
-- [ ] 3. Check it on the host: authenticated `/_up`, then `scripts/check-couchdb-config`.
-- [ ] 4. Publish: confirm the Service is defined and the host may advertise it, then run `tailscale serve --service=svc:liquid-sync --https=443 http://127.0.0.1:5984` (check the exact form against `tailscale serve --help` on the host first).
-- [ ] 5. From the Mac: the 401, the ok and the refused-port checks over the Service URL.
+- [x] 3. Check it on the host: authenticated `/_up`, then `scripts/check-couchdb-config`.
+- [x] 4. Publish: confirm the Service is defined and the host may advertise it, then run `tailscale serve --service=svc:liquid-sync --https=443 http://127.0.0.1:5984` (check the exact form against `tailscale serve --help` on the host first).
+- [x] 5. From the Mac: the 401, the ok and the refused-port checks over the Service URL.
 - [ ] 6. Create the test database and user with the runbook's steps, then point the Mac's test vault at the HTTPS URL and sync.
 - [ ] 7. iPhone: new empty vault, install LiveSync, connect, fetch from remote, then one edit in each direction.
 - [ ] 8. Write the runbook sections and the README line; record results in the PR.
