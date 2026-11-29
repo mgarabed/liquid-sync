@@ -2,7 +2,7 @@
 id: 0019
 title: Archiver spike by hand: LiveSync CLI to files to git commits
 type: feature
-status: building
+status: merged
 risk: low
 tier: small
 priority: P1
@@ -13,6 +13,8 @@ pr:
 depends: 0005
 milestone: on
 started: 2026-11-29T19:55:30+00:00
+merged: 2026-11-29T21:58:59+00:00
+checks: none
 ---
 # Intent: Archiver spike by hand: LiveSync CLI to files to git commits
 
