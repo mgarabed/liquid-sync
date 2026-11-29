@@ -63,4 +63,4 @@ small — the diff is ADR 0002's results only.
 - [x] 4. Run the checks: `diff -r` against the Mac's folder, delete a file on a client, read memory with `podman stats`, compare the database's `update_seq` and `_local` docs before and after.
 - [x] 5. Record the results in ADR 0002 and the PR.
 - [x] 6. Decide with the owner: tear the hand install down (list of commands from 0005's runbook section) or keep it until the host tool installs the stack.
-- [ ] 7. Run `sdlc verify`.
+- [x] 7. Run `sdlc verify`.

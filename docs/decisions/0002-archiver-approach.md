@@ -90,7 +90,7 @@ Consequences).
 | Option | Server-side, no client | Goal 2 output | E2EE and obfuscation | amd64 + arm64 image | Rootless, podlet | Memory vs 1 GB | Maintenance | Licence, consumed as | Pinned by | Cost of a LiveSync change |
 |---|---|---|---|---|---|---|---|---|---|---|
 | (a) Headless Obsidian | Yes, but runs a whole desktop app | Yes, via Obsidian Git | Yes, the plugin itself | Yes, 1218 MB arm64 | Plausible (s6, PUID) but untested | Fails: 1 GB shm asked, reports of more than 2 GB | LinuxServer weekly; Obsidian Git monthly | GPL-3.0 image scripts, Obsidian free for any use; a pulled image | Image tag plus plugin files in `.obsidian/` | Update plugin files by hand to match clients |
-| (b) LiveSync CLI | Yes | Yes, with our git committer | Yes, same core as the plugin | Yes, 92 MB arm64 | Yes: a plain Node image, one process | Likely under 512 MB, plus CouchDB's mirror overhead (inferred; gate). 0019 measured 84 MB on the fixture vault | Plugin author, released with every plugin release | MIT; a pulled image | Exact tag plus digest, bumped by commit | None by us: same release as the plugin |
+| (b) LiveSync CLI | Yes | Yes, with our git committer | Yes, same core as the plugin | Yes, 92 MB arm64 | Yes: a plain Node image, one process | Likely under 512 MB, plus CouchDB's mirror overhead (inferred; gate). 0019 measured 84 MB on the fixture vault only; the memory gate is still open | Plugin author, released with every plugin release | MIT; a pulled image | Exact tag plus digest, bumped by commit | None by us: same release as the plugin |
 | (c) Custom reader | Yes | Yes | Only if we track commonlib | Ours to build | Yes | Smallest | Ours | MIT commonlib; vendored or reimplemented | Our code | Read and port every format change |
 | (d) Differential ZIP | No: client only | No: ZIPs | Sidesteps it: works on decrypted vault | None: an Obsidian plugin | n/a | n/a on server | Plugin author, monthly | MIT; installed on clients | Plugin version on clients | None to the archive |
 
@@ -383,7 +383,10 @@ Candidates found by following every tool linked from the LiveSync README and
 
 The Phase 3 archiver item must pass these gates before the archiver is
 trusted. Each gate turns an `inferred` claim above into a measured one. If a
-gate fails, revisit this ADR rather than working around it.
+gate fails, revisit this ADR rather than working around it. Amended
+2026-11-29 (0019): the four `inferred` claims behind the round-trip, clients
+untouched and memory gates are now `measured` on the fixture vault (see
+[Measured in 0019](#measured-in-0019)). Every gate below is still open.
 
 - **Round-trip with E2EE on:** fixture vault → LiveSync 1.0.52 on a client →
   CouchDB → mirror → CLI → committer → files, then a diff against the
