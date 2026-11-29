@@ -53,7 +53,7 @@ Docs only. The edits are already drafted and parked in the git stash `0010 docs:
   - Reading the hunks confirms that none falls between `### Evidence` and `## Consequences`.
 - AC4: `git grep -n -E 'USB SSD|4 GB Pi' -- README.md docs` prints nothing. `grep -c 'Amended 2026-11-26' docs/decisions/0002-archiver-approach.md` prints 1.
 - AC5: read `git diff main`. All hosts and devices are named generically, and tailnet names are written as `<tailnet>.ts.net`.
-- AC6: `grep -n 'advertis' work/0005-serve-couchdb-over-https-through-a-tailscale-sid/intent.md` shows the Proposed outcome line about the Pi advertising `svc:liquid-sync` and serve forwarding 443 to `127.0.0.1:5984`.
+- AC6: `grep -n 'advertis' work/done/0005-serve-couchdb-over-https-through-a-tailscale-sid/intent.md` shows the Proposed outcome line about the Pi advertising `svc:liquid-sync` and serve forwarding 443 to `127.0.0.1:5984`.
 - AC7:
   - `git diff --stat main -- compose.yaml deploy/` prints nothing.
   - `ls *.env.example` prints only `couchdb.env.example`.

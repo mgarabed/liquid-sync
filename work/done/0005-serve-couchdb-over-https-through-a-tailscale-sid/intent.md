@@ -2,7 +2,7 @@
 id: 0005
 title: Sync a Mac and an iPhone over HTTPS through svc:liquid-sync
 type: feature
-status: in-review
+status: merged
 risk: low
 tier: small
 priority: P0
@@ -15,6 +15,8 @@ milestone: on
 started: 2026-11-29T13:46:24+00:00
 submitted: 2026-11-29T16:10:32+00:00
 submitted_verify: full
+merged: 2026-11-29T19:54:21+00:00
+checks: none
 ---
 # Intent: Sync a Mac and an iPhone over HTTPS through svc:liquid-sync
 
