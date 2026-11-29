@@ -58,7 +58,7 @@ small — the diff is ADR 0002's results only.
 
 ## Order of work
 - [x] 1. Pull the pinned CLI image on the Pi and note its size and architecture.
-- [ ] 2. Write the CLI's settings for the test vault on the host and run it once, files to a folder.
+- [x] 2. Write the CLI's settings for the test vault on the host and run it once, files to a folder.
 - [ ] 3. `git init` the folder and run the commit loop; edit a note on the phone and watch the commit arrive.
 - [ ] 4. Run the checks: `diff -r` against the Mac's folder, delete a file on a client, read memory with `podman stats`, compare the database's `update_seq` and `_local` docs before and after.
 - [ ] 5. Record the results in ADR 0002 and the PR.

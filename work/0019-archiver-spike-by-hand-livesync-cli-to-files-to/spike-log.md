@@ -1,0 +1,47 @@
+# 0019 spike log
+
+Raw results from the hand run on the production Pi, 2026-11-29. Step 5
+turns these into ADR 0002's measured results. No secrets, no tailnet name.
+
+## Step 1: image
+
+- `ghcr.io/vrtmrz/livesync-cli:1.0.52-cli@sha256:cf9c28ca544e5e84e8825185a81032559c5503ad812c6cd66be4a714bca78a4f`
+- Pulled on the Pi: `arm64 linux`, 301,526,773 bytes uncompressed (the ADR's
+  92 MB is the compressed size), digest matches the pin.
+- Host: 7.6 GiB RAM, about 6.7 GiB available. No `git` on the host, so the
+  commit loop runs `docker.io/alpine/git:2.54.0` (multi-arch).
+
+## Step 2: settings and one fetch
+
+- Layout: `/tmp/ls0019/{db,vault,archive.git}`, mode 0700. The CLI runs as
+  the owner's user on the `systemd-liquid-sync` network, reaching
+  `http://liquid-sync-couchdb:5984` as `livesync-test`.
+- Settings: `init-settings`, then a node patch inside the image with the
+  secrets on stdin: remote fields, `encrypt`, `passphrase`,
+  `usePathObfuscation: true` ("Obfuscate Properties"), `idDerivationVersion: 1`.
+- **Finding:** a plain `idDerivationKey` in `settings.json` makes the CLI fail
+  at load with only "Self-hosted LiveSync cannot be initialised, exiting
+  loading." (even with `--verbose`). With `idDerivationVersion: 1` commonlib
+  0.7.0 requires `encryptedIdDerivationKey`, encrypted with the configuration
+  passphrase. With `configPassphraseStore: ""` that passphrase is the fixed
+  `"*"` (`SettingService.getPassphrase`), so the key is obfuscated, not
+  protected: `settings.json` stays a 0600 secret. Fix used:
+  `encryptWithEphemeralSalt(key, "*" + SALT_OF_PASSPHRASE)` from the image's
+  own `octagonal-wheels`, with `idDerivationKey: ""`. Reproduced and
+  confirmed on the Mac with fake values first.
+- Baseline (clients closed): `update_seq` 169, `doc_count` 104,
+  `doc_del_count` 0. `_local` docs: six replication checkpoints,
+  `obsidian_livesync_sync_parameters` 0-2, `obsydian_livesync_milestone`
+  0-38 (0-36 at the first reading; the Mac's Obsidian wrote it twice while
+  still open).
+- `fetch --force` into an empty folder: "↑0 ↓11", "7 files processed (7
+  completed, 0 skipped, 0 failed)". Output: all 7 fixture files, names
+  intact, including `Recettes/Crème brûlée.md`, `Ideas 💡.md`, the nested
+  `Notes/Garden/Seed Library/Tomato varieties.md`, a PNG and a PDF.
+- After: `update_seq` 169, `doc_count` 104 (no ordinary document written).
+  `_local`: milestone 0-38 → 0-41 (three PUTs from the CLI), plus a new
+  replication checkpoint `_local/nx0O…` 0-2 (two PUTs). The CLI's other
+  requests were reads (`_changes`, `_bulk_get`, `_all_docs`).
+- First line of output: "Migrating existing remote configuration to sls+
+  format" — the CLI moved the legacy `couchDB_*` fields into
+  `remoteConfigurations` in memory (not written: no `--write-settings`).
