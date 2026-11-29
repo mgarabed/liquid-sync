@@ -257,6 +257,12 @@ COUCHDB_URL="$COUCH" scripts/check-couchdb-config                    # every set
   device's edits show up late, and concurrent edits have longer to conflict.
   If the phone's battery suffers, "On events and periodically" is the fallback
   for the phone alone. iOS suspends Obsidian in the background anyway.
+- After switching a device to `LiveSync`, turn off **Sync on Save** and **Sync
+  on Startup** under Sync Settings. If a device started on "On events", they
+  stay on. Each edit then fires a one-off sync while the live one is running,
+  and the log shows "Replication is already in progress" followed by
+  "Replication failed on an unattended path." The edit still syncs, so the
+  line is noise. In 0005, edits arrived within about a second each way.
 
 ## iPhone (a second device)
 
