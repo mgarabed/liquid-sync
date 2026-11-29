@@ -45,3 +45,23 @@ turns these into ADR 0002's measured results. No secrets, no tailnet name.
 - First line of output: "Migrating existing remote configuration to sls+
   format" — the CLI moved the legacy `couchDB_*` fields into
   `remoteConfigurations` in memory (not written: no `--write-settings`).
+
+## Step 3: daemon, commit loop, phone edit
+
+- Archive repo: `GIT_DIR=/repo` (`/tmp/ls0019/archive.git`) with
+  `GIT_WORK_TREE=/vault` mounted read-only (`:ro,z`), so git never writes
+  into the CLI's output folder. The vault is mounted `:z` (shared label) in
+  both containers, `db` and `repo` `:Z`. Both work rootless under SELinux
+  enforcing (a bind mount, not the named volume ADR 0002 plans).
+- Commit loop: `alpine/git:2.54.0` running `git add -A` and a commit when
+  the index differs, every 10 s.
+- `daemon` start: initial replication, then "LiveSync active". Nothing else
+  logged at default verbosity, including when changes arrive.
+- First commit `5217432`: the 7 fetched files, 135 lines, PNG and PDF as
+  binaries.
+- Phone edit to `README.md` → commits `2b54629` (+2 lines) and `27000cf`
+  (1 line changed) at 21:07:47Z and 21:07:57Z: one edit typed across two
+  loop ticks. No debounce in the spike; that's the archiver item's job.
+- Memory at idle after start (`podman stats --no-stream`): `ls0019-cli`
+  72.1 MB, `ls0019-git` 0.55 MB, `liquid-sync-couchdb` 88.3 MB of its
+  536.9 MB limit. CPU 5.9 % / 0.2 % / 2.7 %.
