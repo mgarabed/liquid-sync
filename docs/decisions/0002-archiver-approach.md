@@ -573,3 +573,10 @@ Evidence. The output folder bind-mounted `:z` into the CLI and read-only
 into the git container worked rootless under SELinux. That was a bind
 mount, not the named volume D1 plans, so the "Unattended start and
 isolation" gate still stands.
+
+After the run, the spike's own state was removed: its two containers, its
+two images, and its `/tmp` folder holding the CLI's settings and the archive
+repo. 0005's hand-installed CouchDB, `svc:liquid-sync` and test vault were
+kept on purpose (decided 2026-11-29) as the archiver item's test bed, until
+the host tool installs the stack. Their teardown is in the runbook's
+[Hand install on a host](../runbooks/local-sync-test.md#host-state-and-teardown).

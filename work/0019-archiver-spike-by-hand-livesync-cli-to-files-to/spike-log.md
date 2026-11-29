@@ -74,6 +74,9 @@ turns these into ADR 0002's measured results. No secrets, no tailnet name.
   `_local` PUT: the milestone (0-41 → 0-45) and two replication checkpoints
   (`nx0O…` 0-2 → 0-7, new `klUp…` 0-13), the checkpoints rewritten every
   couple of seconds while changes flowed.
+- **No ordinary writes:** CouchDB's log holds 0 `_bulk_docs` POSTs and 0
+  non-`_local` PUTs from the CLI's address in the hour covering the daemon
+  run; the fetch's own writes, listed in step 2, were `_local` only.
 - **`diff -r`** (Mac vault against an `scp -r` copy of the Pi's output,
   excluding `.obsidian` and `.DS_Store`): only
   `.liquid-sync-fixture-copy`, the hidden marker `scripts/fixture-vault`
@@ -89,3 +92,9 @@ turns these into ADR 0002's measured results. No secrets, no tailnet name.
   0.83 MB, `liquid-sync-couchdb` 88.4 MB of 536.9 MB.
 - **Milestone and checkpoints after the delete**: milestone 0-47,
   `klUp…` 0-14, `nx0O…` 0-8. The clients' own checkpoints moved too.
+
+## Step 6: teardown
+
+Decided 2026-11-29: keep 0005's stack (CouchDB, `svc:liquid-sync`, test
+vault) as the archiver item's test bed; remove the spike's containers,
+images and `/tmp/ls0019`. The Mac's `/tmp/ls0019-vault` copy was removed.
