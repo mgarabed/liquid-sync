@@ -71,6 +71,6 @@ small — the diff is the runbook and a README line. It was `high` when the item
 - [x] 4. Publish: confirm the Service is defined and the host may advertise it, then run `tailscale serve --service=svc:liquid-sync --https=443 http://127.0.0.1:5984` (check the exact form against `tailscale serve --help` on the host first).
 - [x] 5. From the Mac: the 401, the ok and the refused-port checks over the Service URL.
 - [x] 6. Create the test database and user with the runbook's steps, then point the Mac's test vault at the HTTPS URL and sync.
-- [ ] 7. iPhone: new empty vault, install LiveSync, connect, fetch from remote, then one edit in each direction.
-- [ ] 8. Write the runbook sections and the README line; record results in the PR.
+- [x] 7. iPhone: new empty vault, install LiveSync, connect, fetch from remote, then one edit in each direction.
+- [x] 8. Write the runbook sections and the README line; record results in the PR.
 - [ ] 9. Run `sdlc verify`. Leave the hand install running for 0019.
