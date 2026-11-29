@@ -2,17 +2,19 @@
 id: 0005
 title: Sync a Mac and an iPhone over HTTPS through svc:liquid-sync
 type: feature
-status: building
+status: in-review
 risk: low
 tier: small
 priority: P0
 author: Mike Garabedian
 created: 2026-11-21
 branch: work/0005-serve-couchdb-over-https-through-a-tailscale-sid
-pr: 
+pr: 13
 depends: 0003, 0010, 0011
 milestone: on
 started: 2026-11-29T13:46:24+00:00
+submitted: 2026-11-29T16:10:32+00:00
+submitted_verify: full
 ---
 # Intent: Sync a Mac and an iPhone over HTTPS through svc:liquid-sync
 
