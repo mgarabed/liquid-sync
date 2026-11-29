@@ -11,6 +11,7 @@ created: 2026-11-28
 branch: 
 pr: 
 depends: 0005
+milestone: on
 ---
 # Intent: Archiver spike by hand: LiveSync CLI to files to git commits
 

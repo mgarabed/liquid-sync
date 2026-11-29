@@ -93,8 +93,11 @@ docs/                    # plan, runbooks, decision records
 ## Requirements
 
 - Docker or Podman with compose support
-- Tailscale account with MagicDNS and HTTPS certificates on. The owner's
-  deployment is published as the Tailscale Service `svc:liquid-sync` by a
-  separate homelab repo (homelab ADR 0005); the stack itself only binds
-  CouchDB to `127.0.0.1:5984`
+- Tailscale account with MagicDNS and HTTPS certificates on. The deployment is
+  published as the Tailscale Service `svc:liquid-sync`
+  (`https://liquid-sync.<tailnet>.ts.net`). The host's own `tailscale serve`
+  forwards it to CouchDB, and the stack itself only binds CouchDB to
+  `127.0.0.1:5984`. The host tool will own publishing. Until then, the
+  runbook's [hand install](docs/runbooks/local-sync-test.md#hand-install-on-a-host)
+  sets it up
 - Obsidian 1.7.2+ with Self-hosted LiveSync on each device

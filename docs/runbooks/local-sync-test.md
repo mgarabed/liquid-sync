@@ -8,6 +8,11 @@ upgrading the plugin. Never point it at a real vault.
 Phase 2's `vault add` will replace the setup section. Until then, these are the
 steps.
 
+The same steps work against a real host over HTTPS. [Over HTTPS through
+svc:liquid-sync](#over-https-through-svcliquid-sync) lists what changes, and
+[Hand install on a host](#hand-install-on-a-host) is how the host got its
+stack before the host tool could install it.
+
 ## Before you start
 
 - The stack is up and its config checks clean: run `./liquid-sync init`
@@ -26,7 +31,14 @@ COUCH=http://127.0.0.1:5984
 read -rp 'CouchDB admin user: ' ADMIN_USER
 read -rsp 'CouchDB admin password (COUCHDB_PASSWORD in couchdb.env): ' ADMIN_PASS; echo
 read -rsp 'New password for livesync-test: ' TEST_PASS; echo
+```
 
+Against a host over HTTPS, use [its credentials block](#credentials-on-the-mac)
+instead of the one above, and carry on from here.
+
+### Helpers
+
+```bash
 # Credentials go to curl on stdin (--config -), never in argv.
 as_admin()  { printf 'user = "%s:%s"\n' "$ADMIN_USER" "$ADMIN_PASS" | curl -sS --config - -w '\nHTTP %{http_code}\n' "$@"; }
 as_tester() { printf 'user = "livesync-test:%s"\n' "$TEST_PASS" | curl -sS --config - -w '\nHTTP %{http_code}\n' "$@"; }
@@ -146,13 +158,17 @@ paste it anywhere.
    secret. Keep the URL and the database.
    - If it offers to rebuild, fetch or overwrite, **decline**. The database is
      already initialised, and an overwrite would need the admin again.
-   - Sync can stay paused after a settings change. Run **Replicate now** from
-     the command palette, and check that **Sync Mode** is `LiveSync` (or
-     periodic).
+   - Don't run **Check server requirements** again. As `livesync-test` it
+     always stops with "Access forbidden" (see step 6), which says nothing
+     about the login.
+   - Sync can stay paused after a settings change. Run **Self-hosted
+     LiveSync: Sync now** from the command palette, and check that **Sync
+     Mode** is `LiveSync`.
 10. Edit a note or two and let them sync. Then check, as the admin:
 
     ```bash
     as_admin "$COUCH/livesync-test/_changes?descending=true&limit=5"
+    # On the machine that runs CouchDB (the host, when testing over HTTPS).
     # CouchDB logs to stderr, hence 2>&1. Set --since to cover only the time
     # since step 9, so step 6's expected 401 isn't counted.
     podman logs --since 10m liquid-sync-couchdb 2>&1 | grep ' livesync-test ' | grep -cE '(POST /livesync-test/_bulk_docs|PUT /livesync-test/[^ ]*) 201 '
@@ -181,8 +197,225 @@ as_admin -X DELETE "$COUCH/livesync-test"
 as_admin -X DELETE "$COUCH/other-test"
 rev=$(as_admin "$COUCH/_users/org.couchdb.user:livesync-test" | sed -n 's/.*"_rev":"\([^"]*\)".*/\1/p')
 as_admin -X DELETE "$COUCH/_users/org.couchdb.user:livesync-test?rev=$rev"
-unset ADMIN_PASS TEST_PASS
+unset ADMIN_PASS TEST_PASS COUCHDB_PASSWORD COUCHDB_USER
 ```
 
 Then close the vault in Obsidian and delete its copy. Or drop everything at
 once with `podman compose down -v`, which also deletes the data volume.
+
+## Over HTTPS through svc:liquid-sync
+
+The same test against a host that serves CouchDB as the Tailscale Service
+`svc:liquid-sync` (first run in work item 0005, against the production Pi).
+Everything above applies, with these changes.
+
+### Before you start (HTTPS)
+
+- The host runs the stack and advertises the Service. See [Hand install on a
+  host](#hand-install-on-a-host) until the host tool installs it.
+- The Mac and the phone are on the tailnet, and the tailnet policy grants them
+  `svc:liquid-sync` on 443.
+
+### Credentials on the Mac
+
+The admin password lives only in the host's `couchdb.env`. Read it over SSH
+straight into the shell, so it never shows on screen or in history. Replace
+`<host>` with your SSH name for the host:
+
+```bash
+export COUCHDB_USER=admin COUCHDB_PASSWORD="$(ssh <host> "sed -n 's/^COUCHDB_PASSWORD=//p' .config/containers/systemd/couchdb.env")"
+[ -n "$COUCHDB_PASSWORD" ] && echo "loaded (${#COUCHDB_PASSWORD} chars)" || echo "NOT LOADED: stop and check the ssh"
+COUCH=https://liquid-sync.<tailnet>.ts.net
+ADMIN_USER=$COUCHDB_USER; ADMIN_PASS=$COUCHDB_PASSWORD
+read -rsp 'New password for livesync-test: ' TEST_PASS; echo
+```
+
+Then paste the [Helpers](#helpers) block. Skip Setup's credentials block,
+because it would reset `COUCH` to the local stack and ask for a different
+login. If Obsidian wants the admin password, `printf %s "$COUCHDB_PASSWORD" | pbcopy`
+copies it without showing it. Universal Clipboard can carry it to a nearby
+phone, so afterwards clear the Mac's clipboard with `pbcopy </dev/null` and
+copy some other text on the phone.
+
+### Check the Service
+
+```bash
+curl -sSv -w '\nHTTP %{http_code}\n' "$COUCH/_up" 2>&1 \
+  | grep -E 'subject:|issuer:|SSL certificate verify|HTTP [0-9]'     # verify ok, then 401
+as_admin "$COUCH/_up"                                                # {"status":"ok"}, 200
+nc -vz -G 5 "$(tailscale ip -4 <host>)" 5984                         # timed out or refused
+nc -vz -G 5 liquid-sync.<tailnet>.ts.net 5984                        # timed out or refused
+COUCHDB_URL="$COUCH" scripts/check-couchdb-config                    # every setting ok
+```
+
+- The certificate is a Let's Encrypt one for `liquid-sync.<tailnet>.ts.net`.
+- The port checks pass only on "timed out" or "connection refused". A
+  name-lookup error, or `tailscale ip` printing nothing, means the probe never
+  reached the host. Here `<host>` is the host's Tailscale machine name, which
+  may not match your SSH alias.
+- In 0005, port 5984 **timed out** rather than being refused, because the
+  tailnet policy drops it before it reaches the host. On the host itself,
+  `ss -ltn 'sport = :5984'` shows `127.0.0.1:5984` only.
+
+### Then
+
+- Run Setup from [Helpers](#helpers) onwards, skipping its credentials block.
+  Then run the [Manual checklist](#manual-checklist-obsidian-on-the-mac)
+  with URL `https://liquid-sync.<tailnet>.ts.net`, on a fresh fixture copy.
+  Don't reuse a vault that synced to another server.
+- Run step 10's `podman logs` checks on the host.
+- On **End-to-End Encryption**, note the throwaway passphrase and your
+  **Obfuscate Properties** choice. The phone needs both.
+- Set **Sync Mode** to `LiveSync` on every device. It holds one long-poll
+  `_changes` request open per device, which costs the server little. "On
+  events" waits for the next local event before it pulls, so the other
+  device's edits show up late, and concurrent edits have longer to conflict.
+  If the phone's battery suffers, "On events and periodically" is the fallback
+  for the phone alone. iOS suspends Obsidian in the background anyway.
+- After switching a device to `LiveSync`, turn off **Sync on Save** and **Sync
+  on Startup** under Sync Settings. If a device started on "On events", they
+  stay on. Each edit then fires a one-off sync while the live one is running,
+  and the log shows "Replication is already in progress" followed by
+  "Replication failed on an unattended path." The edit still syncs, so the
+  line is noise. In 0005, edits arrived within about a second each way.
+
+## iPhone (a second device)
+
+The phone gets a **new, empty** vault and only fetches from the server, so
+nothing on it can be lost and it can't overwrite the server.
+
+1. Connect the Tailscale app. In Safari, `https://liquid-sync.<tailnet>.ts.net/_up`
+   should ask for a login or answer `unauthorized`.
+2. In Obsidian, **Create new vault**, stored on the device, with **iCloud off**.
+   iCloud and LiveSync would both sync the same files.
+3. Turn on community plugins, then install and enable **Self-hosted LiveSync**.
+4. Onboard as a device **joining an existing setup** (not "setting this up for
+   the first time"), and **Configure a remote manually**.
+   - E2EE on, with the same passphrase and the same **Obfuscate Properties**
+     choice as the Mac.
+   - CouchDB: URL `https://liquid-sync.<tailnet>.ts.net`, login
+     `livesync-test`, database `livesync-test`. The phone never needs the
+     admin login.
+   - Don't run **Check server requirements** ("Access forbidden" is expected).
+   - When asked how to start, take the option that fetches from the remote.
+     **Never** choose Overwrite Server, Rebuild or Initialise.
+   - When onboarding says to restart, it means the whole app: quit Obsidian
+     and reopen it. Its settings are kept.
+5. **Give the phone the Mac's ID key.** With E2EE and Obfuscate Properties on,
+   LiveSync (1.0.52 in 0005) names documents with a hash keyed by an *ID key*.
+   The first device generates a random one, and a device set up manually gets
+   its own. Every sync then fails with "The remote document IDs do not match
+   the configured ID key." The check runs before any data moves, so nothing is
+   written. To fix it:
+   - **Mac:** in LiveSync's End-to-End Encryption settings, keep **ID
+     generation** on **Keep current configuration**. Choose **Show current
+     recovery code**, then **Copy recovery code**, and close the dialog
+     without saving.
+   - **Phone:** in the same settings, choose **Set an ID key**, then **Import
+     an ID recovery code**. Paste the code (it starts `sls-id-v`; Universal
+     Clipboard carries it across) and save. Then **Reset synchronisation on
+     this device** (fetch from remote), and **Sync now**.
+   - The recovery code is a secret, like the passphrase. Never put it in a
+     note, a file or a PR. Clear both clipboards afterwards.
+
+   A setup URI from the Mac would carry the key too, but it is a secret, and
+   `setup-uri` isn't built yet.
+6. Check:
+   - [ ] The fixture notes, including the Mac's edits, appear on the phone.
+   - [ ] An edit on the phone appears on the Mac.
+   - [ ] An edit on the Mac appears on the phone.
+
+## Hand install on a host
+
+Before the host tool installs the bundle, it can be installed by hand. Work
+item 0005 did this once on the production Pi (Fedora IoT, arm64, SELinux
+enforcing, Podman 5.8, Tailscale 1.102), as the owner's own user. That user is
+a deliberate, recorded exception to "no pets": test data only, with every
+piece of state listed below with its teardown. Never put a real vault on it.
+
+### Pre-flight
+
+On the host, as the user who will run the stack:
+
+```bash
+podman --version                                   # 5.5 or later
+grep "^$(id -un):" /etc/subuid /etc/subgid         # both have a range
+loginctl show-user "$(id -un)" -p Linger           # Linger=yes, or enable it below
+cat "/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.controllers"  # includes memory
+ss -ltn 'sport = :5984'                            # nothing listening
+tailscale serve status                             # note any existing config
+```
+
+### Install
+
+```bash
+loginctl enable-linger
+mkdir -p ~/.config/containers/systemd
+```
+
+From a checkout on the Mac, copy the bundle's **contents** (not a nested
+`quadlets/` directory):
+
+```bash
+scp -r deploy/quadlets/* <host>:.config/containers/systemd/
+```
+
+On the host, write `couchdb.env` with a random hex password. `printf` is a
+shell builtin, so the password never appears in argv, on screen or in history:
+
+```bash
+cd ~/.config/containers/systemd
+(umask 077; { grep -v '^COUCHDB_PASSWORD=' couchdb.env.example; printf 'COUCHDB_PASSWORD=%s\n' "$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')"; } > couchdb.env)
+stat -c '%a %n' couchdb.env                        # 600
+```
+
+Pull the image first, because a slow pull can outlast the unit's start
+timeout. Then start the unit. Don't `systemctl enable` it: Quadlet starts it
+through its `[Install]` section.
+
+```bash
+podman pull docker.io/library/couchdb:3.5
+/usr/libexec/podman/quadlet -dryrun -user >/dev/null && echo ok
+systemctl --user daemon-reload
+systemctl --user start couchdb.service
+ss -ltn 'sport = :5984'                            # 127.0.0.1:5984 only
+curl -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:5984/_up   # 401
+podman exec liquid-sync-couchdb sh -c 'printf "user = \"%s:%s\"\n" "$COUCHDB_USER" "$COUCHDB_PASSWORD" | curl -sS --config - http://127.0.0.1:5984/_up'  # ok
+```
+
+### Publish
+
+1. In the Tailscale admin console, under **Services**, define `liquid-sync`
+   with endpoint `tcp:443`. A Service the host advertises before it's defined
+   has nowhere to go. In 0005 it needed no tag, because the policy grants
+   `svc:liquid-sync` by name, and no separate approval, because an admin
+   defined it.
+2. On the host, as root. The serve config belongs to tailscaled. Don't use
+   `tailscale set --operator`, which would let the user change every Tailscale
+   setting.
+
+   ```bash
+   sudo tailscale serve --service=svc:liquid-sync --https=443 http://127.0.0.1:5984
+   tailscale serve status
+   ```
+
+   With `--service`, it runs in the background and persists across reboots.
+
+### Host state and teardown
+
+| State | Created by | Remove with |
+|---|---|---|
+| Serve config for `svc:liquid-sync` | `sudo tailscale serve --service=…` | `sudo tailscale serve drain svc:liquid-sync`, then `sudo tailscale serve clear svc:liquid-sync` |
+| Service `svc:liquid-sync` in the admin console | defined by hand | delete it under Services, unless the host tool now owns it |
+| Test databases and user (`livesync-test`, `other-test`, `org.couchdb.user:livesync-test`) | [Setup](#setup) | [Teardown](#teardown) above, or with the volume |
+| Running units `couchdb.service` (container `liquid-sync-couchdb`) and `liquid-sync-network.service` | `systemctl --user start` | `systemctl --user stop couchdb.service liquid-sync-network.service` |
+| Volume `couchdb-data` (all CouchDB data) | first start | `podman volume rm couchdb-data` (after the stop) |
+| Network `systemd-liquid-sync` | first start | `podman network rm systemd-liquid-sync` |
+| Image `docker.io/library/couchdb:3.5` | `podman pull` | `podman rmi docker.io/library/couchdb:3.5` |
+| Quadlet files in `~/.config/containers/systemd/`: `couchdb.container`, `liquid-sync.network`, `couchdb.env.example`, `config/` | `scp` | the owner runs `cd ~/.config/containers/systemd && rm -r couchdb.container liquid-sync.network couchdb.env.example couchdb.env config`, then `systemctl --user daemon-reload`. This is the one hand `rm` outside `/tmp` that the teardown needs, and an agent never runs it. |
+| `~/.config/containers/systemd/couchdb.env` (admin password) | the `printf` above | deleted with the quadlet files |
+| Lingering for the user | `loginctl enable-linger` | `loginctl disable-linger`, if nothing else needs it |
+| Client vaults (Mac fixture copy, the phone's test vault) | the checklists | close and delete them in Obsidian |
+
+Stop both units before removing the quadlet files. Then `daemon-reload`
+removes the generated units, and no container is left running.
