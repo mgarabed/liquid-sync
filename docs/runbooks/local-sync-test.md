@@ -31,7 +31,14 @@ COUCH=http://127.0.0.1:5984
 read -rp 'CouchDB admin user: ' ADMIN_USER
 read -rsp 'CouchDB admin password (COUCHDB_PASSWORD in couchdb.env): ' ADMIN_PASS; echo
 read -rsp 'New password for livesync-test: ' TEST_PASS; echo
+```
 
+Against a host over HTTPS, use [its credentials block](#credentials-on-the-mac)
+instead of the one above, and carry on from here.
+
+### Helpers
+
+```bash
 # Credentials go to curl on stdin (--config -), never in argv.
 as_admin()  { printf 'user = "%s:%s"\n' "$ADMIN_USER" "$ADMIN_PASS" | curl -sS --config - -w '\nHTTP %{http_code}\n' "$@"; }
 as_tester() { printf 'user = "livesync-test:%s"\n' "$TEST_PASS" | curl -sS --config - -w '\nHTTP %{http_code}\n' "$@"; }
@@ -190,7 +197,7 @@ as_admin -X DELETE "$COUCH/livesync-test"
 as_admin -X DELETE "$COUCH/other-test"
 rev=$(as_admin "$COUCH/_users/org.couchdb.user:livesync-test" | sed -n 's/.*"_rev":"\([^"]*\)".*/\1/p')
 as_admin -X DELETE "$COUCH/_users/org.couchdb.user:livesync-test?rev=$rev"
-unset ADMIN_PASS TEST_PASS
+unset ADMIN_PASS TEST_PASS COUCHDB_PASSWORD COUCHDB_USER
 ```
 
 Then close the vault in Obsidian and delete its copy. Or drop everything at
@@ -217,16 +224,18 @@ straight into the shell, so it never shows on screen or in history. Replace
 
 ```bash
 export COUCHDB_USER=admin COUCHDB_PASSWORD="$(ssh <host> "sed -n 's/^COUCHDB_PASSWORD=//p' .config/containers/systemd/couchdb.env")"
-[ -n "$COUCHDB_PASSWORD" ] && echo "loaded (${#COUCHDB_PASSWORD} chars)"
+[ -n "$COUCHDB_PASSWORD" ] && echo "loaded (${#COUCHDB_PASSWORD} chars)" || echo "NOT LOADED: stop and check the ssh"
 COUCH=https://liquid-sync.<tailnet>.ts.net
 ADMIN_USER=$COUCHDB_USER; ADMIN_PASS=$COUCHDB_PASSWORD
 read -rsp 'New password for livesync-test: ' TEST_PASS; echo
 ```
 
-Then define `as_admin` and `as_tester` as in [Setup](#setup). Don't reset
-`COUCH`. If Obsidian wants the admin password, `printf %s "$COUCHDB_PASSWORD" | pbcopy`
-copies it without showing it. Clear the clipboard afterwards with
-`pbcopy </dev/null`.
+Then paste the [Helpers](#helpers) block. Skip Setup's credentials block,
+because it would reset `COUCH` to the local stack and ask for a different
+login. If Obsidian wants the admin password, `printf %s "$COUCHDB_PASSWORD" | pbcopy`
+copies it without showing it. Universal Clipboard can carry it to a nearby
+phone, so afterwards clear the Mac's clipboard with `pbcopy </dev/null` and
+copy some other text on the phone.
 
 ### Check the Service
 
@@ -234,18 +243,24 @@ copies it without showing it. Clear the clipboard afterwards with
 curl -sSv -w '\nHTTP %{http_code}\n' "$COUCH/_up" 2>&1 \
   | grep -E 'subject:|issuer:|SSL certificate verify|HTTP [0-9]'     # verify ok, then 401
 as_admin "$COUCH/_up"                                                # {"status":"ok"}, 200
-nc -vz -G 5 <host> 5984                                              # must fail
+nc -vz -G 5 "$(tailscale ip -4 <host>)" 5984                         # timed out or refused
+nc -vz -G 5 liquid-sync.<tailnet>.ts.net 5984                        # timed out or refused
 COUCHDB_URL="$COUCH" scripts/check-couchdb-config                    # every setting ok
 ```
 
 - The certificate is a Let's Encrypt one for `liquid-sync.<tailnet>.ts.net`.
+- The port checks pass only on "timed out" or "connection refused". A
+  name-lookup error, or `tailscale ip` printing nothing, means the probe never
+  reached the host. Here `<host>` is the host's Tailscale machine name, which
+  may not match your SSH alias.
 - In 0005, port 5984 **timed out** rather than being refused, because the
   tailnet policy drops it before it reaches the host. On the host itself,
   `ss -ltn 'sport = :5984'` shows `127.0.0.1:5984` only.
 
 ### Then
 
-- Run [Setup](#setup) and the [Manual checklist](#manual-checklist-obsidian-on-the-mac)
+- Run Setup from [Helpers](#helpers) onwards, skipping its credentials block.
+  Then run the [Manual checklist](#manual-checklist-obsidian-on-the-mac)
   with URL `https://liquid-sync.<tailnet>.ts.net`, on a fresh fixture copy.
   Don't reuse a vault that synced to another server.
 - Run step 10's `podman logs` checks on the host.
@@ -393,14 +408,14 @@ podman exec liquid-sync-couchdb sh -c 'printf "user = \"%s:%s\"\n" "$COUCHDB_USE
 | Serve config for `svc:liquid-sync` | `sudo tailscale serve --service=…` | `sudo tailscale serve drain svc:liquid-sync`, then `sudo tailscale serve clear svc:liquid-sync` |
 | Service `svc:liquid-sync` in the admin console | defined by hand | delete it under Services, unless the host tool now owns it |
 | Test databases and user (`livesync-test`, `other-test`, `org.couchdb.user:livesync-test`) | [Setup](#setup) | [Teardown](#teardown) above, or with the volume |
-| Running unit `couchdb.service`, container `liquid-sync-couchdb` | `systemctl --user start` | `systemctl --user stop couchdb.service` |
+| Running units `couchdb.service` (container `liquid-sync-couchdb`) and `liquid-sync-network.service` | `systemctl --user start` | `systemctl --user stop couchdb.service liquid-sync-network.service` |
 | Volume `couchdb-data` (all CouchDB data) | first start | `podman volume rm couchdb-data` (after the stop) |
 | Network `systemd-liquid-sync` | first start | `podman network rm systemd-liquid-sync` |
 | Image `docker.io/library/couchdb:3.5` | `podman pull` | `podman rmi docker.io/library/couchdb:3.5` |
-| Quadlet files in `~/.config/containers/systemd/`: `couchdb.container`, `liquid-sync.network`, `couchdb.env.example`, `config/` | `scp` | the owner deletes them by hand, then `systemctl --user daemon-reload` |
+| Quadlet files in `~/.config/containers/systemd/`: `couchdb.container`, `liquid-sync.network`, `couchdb.env.example`, `config/` | `scp` | the owner runs `cd ~/.config/containers/systemd && rm -r couchdb.container liquid-sync.network couchdb.env.example couchdb.env config`, then `systemctl --user daemon-reload`. This is the one hand `rm` outside `/tmp` that the teardown needs, and an agent never runs it. |
 | `~/.config/containers/systemd/couchdb.env` (admin password) | the `printf` above | deleted with the quadlet files |
 | Lingering for the user | `loginctl enable-linger` | `loginctl disable-linger`, if nothing else needs it |
 | Client vaults (Mac fixture copy, the phone's test vault) | the checklists | close and delete them in Obsidian |
 
-Stop the unit before removing the quadlet files. Then `daemon-reload` removes
-the generated unit, and no container is left running.
+Stop both units before removing the quadlet files. Then `daemon-reload`
+removes the generated units, and no container is left running.
