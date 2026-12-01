@@ -60,7 +60,7 @@ from: intent.md
 - The admin-credential loading and wait that `cmd_init` does in step 3 moves into a helper both commands use, minus the wait. `vault` commands do one `/_up` check and fail at once if it isn't 200.
 
 **`vault add <vault>` steps.** All reads happen before any write, and the user is created last, so the password is printed straight after the one write that makes it real:
-1. Validate the name (R2). Load the admin credentials (R10). `GET /_up` must be 200.
+1. Check the name's syntax (R2's regex and reserved names). Load `couchdb.env` (R10), which makes no request. Check the name against `COUCHDB_USER`. Only then `GET /_up`, which must be 200. Every refusal in this step comes before any request to CouchDB.
 2. `GET /<vault>`: 200 means the database exists (note `doc_count`), 404 means it doesn't. If it exists, `GET /<vault>/_security`.
 3. `GET /_users/org.couchdb.user:<vault>`: 200 means the user exists, 404 means it doesn't.
 4. Apply R7 to what steps 2 and 3 read, and refuse on any failure. Decide the writes: create the database if it's missing; write `_security` if the database is new, or if it's the empty default and the user is new or the R6 repair applies; create the user if it's missing.
