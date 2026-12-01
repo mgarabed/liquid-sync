@@ -2,7 +2,7 @@
 # Everything here is optional; defaults live in plugins/sdlc/lib/sdlc_core.py.
 stack = "generic"
 milestones_closed = 1
-milestone = "The host tool installs the stack on the production Pi and liquid-sync vault add creates a vault a new device can join."
+milestone = "The host tool installs the stack on the production Pi, liquid-sync vault add creates a vault a new device can join, and its edits become git commits."
 
 [verify]
 # `sdlc verify` runs these in order, stops at the first failure, and records the
