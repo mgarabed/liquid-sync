@@ -1,7 +1,8 @@
 # sdlc per-repo configuration. Read by the `sdlc` CLI and the sdlc plugin hooks.
 # Everything here is optional; defaults live in plugins/sdlc/lib/sdlc_core.py.
 stack = "generic"
-milestone = "A Mac and an iPhone sync a test vault over HTTPS and a git commit of its files appears"
+milestones_closed = 1
+milestone = "The host tool installs the stack on the production Pi and liquid-sync vault add creates a vault a new device can join."
 
 [verify]
 # `sdlc verify` runs these in order, stops at the first failure, and records the
