@@ -1,6 +1,6 @@
 ---
 id: 0013
-title: Add liquid-sync vault add, list and remove
+title: Add liquid-sync vault add and list
 type: feature
 status: draft
 risk: low
@@ -14,26 +14,46 @@ source: 0007
 depends: 0012
 milestone: on
 ---
-# Intent: Add liquid-sync vault add, list and remove
+# Intent: Add liquid-sync vault add and list
 
 ## Problem
-Phase 2: create, list and remove one CouchDB database plus a members-only user per vault (as 0003 proved), idempotent, with confirmation on remove; shaped so Phase 3 can add the archive mirror, replicator/archiver users and deploy key (ADR 0002) without a rewrite.
+Phase 2: creating a vault on the server is still the hand-run curl steps in `docs/runbooks/local-sync-test.md`. Those steps create one CouchDB database and a members-only user per vault, as 0003 proved. M1 needs `liquid-sync vault add` to create a vault on the production Pi that a new device can join.
+
+0003 also found that LiveSync won't sync a fresh database as a member user. The first device has to initialise it with the server admin login and then switch to the member user. So today the admin password ends up on a client.
 
 ## Proposed outcome
-<!-- What "better" looks like, observable from the outside. -->
+- `./liquid-sync vault add <vault>` creates the vault's database and its member user (no roles, a member of that database only) and sets `_security`. It also does LiveSync's database initialisation as the server admin. Every device then joins with the member user, the first one included. The admin login never goes to a client.
+- `vault add` generates the member password and prints it once on the terminal, along with what a device needs to join by hand: the server URL, the database name and the user name. Nothing secret is stored on the host, and the password never appears in logs, argv, the repo or `--dry-run` output.
+- Run again on an existing vault, `vault add` reports each step as already in place and changes nothing. In particular it doesn't reset the password. `--dry-run` shows what it would do.
+- `./liquid-sync vault list` shows the vaults: the databases that have a liquid-sync member user, with document counts. No secrets.
+- A device joins by hand with those details plus its own E2EE passphrase, and syncs both ways with a device that's already joined. The joining steps go in a runbook.
+- The code is shaped so 0021 can add the archive mirror, the replicator and archiver users, and the CLI's `settings.json` to `vault add` without a rewrite.
 
 ## Affected users and systems
-<!-- Screens, modules, services, data stores, external APIs. -->
+- The owner, adding a vault on the production Pi (as the service user, against `couchdb.env`) or locally.
+- `liquid-sync` and `lib/common.sh`, a new `test/` script, `README.md`, and a new or updated runbook for joining by hand. `docs/runbooks/local-sync-test.md`'s manual steps get replaced or point to `vault add`.
+- CouchDB: `_users`, one database per vault, and its `_security`.
 
 ## Constraints
-<!-- Must/must-not: platforms, auth, privacy, perf budgets, deadlines, things not to touch. -->
+- Clients are sacred: `vault add` never touches an existing database's documents, and never prints or hands out the admin password.
+- Credentials go to curl on stdin, never in argv (the pattern `init` and the runbook use).
+- Vault names must be valid CouchDB database names, and the user name derives from the vault name. The spec sets the exact rules.
+- E2EE stays on each device: `vault add` doesn't generate, ask for or store the passphrase. 0021 decides how the archiver gets its copy (ADR 0002 D2).
+- Tests follow CLAUDE.md: their own temp dir and fake credentials, never the running stack or a real vault.
+- bash, `set -euo pipefail`, shellcheck clean, and `--help` on every subcommand.
 
 ## Out of scope
-<!-- Explicitly not doing. -->
+- `vault remove`. It deletes the server copy, so it waits until backup and restore exist (Phase 5). It needs its own item.
+- Setup URIs and QR codes (0014, parked until M2).
+- The archive mirror, replicator and archiver users, `archiver.env` and deploy keys (0021).
+- Resetting a lost member password. Until a command exists, it's a documented admin step.
+- Installing the stack on the Pi (the host tool).
 
 ## Open questions
-<!-- One per line as "- [ ] question". Answer inline ("- [x] q — answer") or defer to spec. -->
+- [ ] What exactly does LiveSync write when it initialises a database (version document, `_local` milestone, design documents)? Can `vault add` write it with curl at the pinned LiveSync commit, or does it need the pinned LiveSync CLI? A short spike in the spec answers this.
+- [ ] When the first device turns E2EE on, does LiveSync need to write anything a member user can't? 0003's member test ran on a database the admin had already initialised.
+- [ ] What's the server URL that `vault add` prints: the stable Tailscale name on a host and `http://127.0.0.1:5984` locally? Where does it get that name?
+- [ ] Does `vault list` need a marker on each database to tell liquid-sync vaults apart from others, such as `<vault>-archive` mirrors once 0021 lands?
 
 ## Tier
-<!-- The tier this change needs (patch, small, standard, full or high) and a one-line reason, e.g. "small — two
-files, no sensitive paths". The intent skill asks you; the first accept records it. -->
+full — creates CouchDB users and per-database access, plus a spike of LiveSync's initialisation, so the spec gets its own review before planning.
