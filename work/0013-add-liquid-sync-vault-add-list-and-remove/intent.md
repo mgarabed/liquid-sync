@@ -12,6 +12,7 @@ branch:
 pr: 
 source: 0007
 depends: 0012
+milestone: on
 ---
 # Intent: Add liquid-sync vault add, list and remove
 
