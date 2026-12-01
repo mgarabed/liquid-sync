@@ -2,9 +2,9 @@
 id: 0013
 title: Add liquid-sync vault add and list
 type: feature
-status: draft
+status: accepted
 risk: low
-tier: 
+tier: full
 priority: P2
 author: Mike Garabedian
 created: 2026-11-26
