@@ -2,7 +2,7 @@
 id: 0013
 title: Add liquid-sync vault add and list
 type: feature
-status: accepted
+status: specced
 risk: low
 tier: full
 priority: P2
@@ -13,6 +13,7 @@ pr:
 source: 0007
 depends: 0012
 milestone: on
+spec_hash: requirements=856af84535c5;acceptance-criteria=f299eb05e6bc;areas-of-concern=2851e27ea9c8
 ---
 # Intent: Add liquid-sync vault add and list
 
