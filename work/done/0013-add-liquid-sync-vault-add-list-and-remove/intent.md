@@ -2,7 +2,7 @@
 id: 0013
 title: Add liquid-sync vault add and list
 type: feature
-status: in-review
+status: merged
 risk: low
 tier: full
 priority: P2
@@ -17,6 +17,8 @@ spec_hash: requirements=953ce74abe02;acceptance-criteria=476de4d2e5d2;areas-of-c
 started: 2026-12-06T15:35:34+00:00
 submitted: 2026-12-06T20:07:21+00:00
 submitted_verify: full
+merged: 2026-12-06T20:35:00+00:00
+checks: none
 ---
 # Intent: Add liquid-sync vault add and list
 
