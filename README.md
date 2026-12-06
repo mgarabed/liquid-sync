@@ -50,7 +50,9 @@ after that. The password lives only in that file; init never prints it.
 CouchDB is configured for Self-hosted LiveSync by `config/20-livesync.ini`, and
 `scripts/check-couchdb-config` checks that the running node still matches it.
 To test syncing from Obsidian with a throwaway vault, follow
-[the local sync test runbook](docs/runbooks/local-sync-test.md).
+[the local sync test runbook](docs/runbooks/local-sync-test.md). To create a
+vault and join devices to it, follow
+[the add-device runbook](docs/runbooks/add-device.md).
 
 After editing `compose.yaml`, regenerate the quadlets and review the diff:
 
@@ -58,16 +60,24 @@ After editing `compose.yaml`, regenerate the quadlets and review the diff:
 scripts/check-quadlets --write
 ```
 
-## Planned CLI
+## CLI
 
-All operations go through one bootstrap script. Only `init` is available so
-far; the rest are planned. Every subcommand takes `--help`, and changing
-ones take `--dry-run`.
+All operations go through one bootstrap script. `init`, `vault add` and
+`vault list` are available; the rest are planned. Every subcommand takes
+`--help`, and changing ones take `--dry-run`.
 
 ```sh
 ./liquid-sync init                 # available: create couchdb.env if missing, start the
                                    # stack, wait for CouchDB, check its config for drift
-./liquid-sync vault add <name>     # create a vault database + archive repo
+./liquid-sync vault add <name>     # available: create the vault's database and its own
+                                   # user, and set it up for LiveSync (needs podman),
+                                   # printing a new password and passphrase once (own
+                                   # terminal only)
+./liquid-sync vault add <name> --password-stdin
+                                   # available: the same with the password (line 1) and,
+                                   # for a setup, the passphrase (line 2) from stdin,
+                                   # printing neither; sets the password if it differs
+./liquid-sync vault list           # available: list vaults and their document counts
 ./liquid-sync setup-uri <vault>    # print setup URI / QR code for a device
 ./liquid-sync migrate in <vault>   # guided import from Obsidian Sync / iCloud / git / folder
 ./liquid-sync migrate out <vault>  # export to plain files / git / another sync service

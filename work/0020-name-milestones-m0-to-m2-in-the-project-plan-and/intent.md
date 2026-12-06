@@ -10,6 +10,7 @@ author: Mike Garabedian
 created: 2026-11-28
 branch:
 pr:
+milestone: on
 ---
 # Intent: Name milestones M0 to M2 in the project plan and say when conventions apply
 

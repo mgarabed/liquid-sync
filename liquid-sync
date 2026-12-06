@@ -7,6 +7,12 @@ PROG=liquid-sync
 # shellcheck source=lib/common.sh
 source "$root/lib/common.sh"
 
+# A name the caller exported stays exported when this script assigns it, even
+# as a function's local, and curl would then inherit its value. These names
+# hold a password at some point, so they start unset and unexported. The
+# password must never reach a child's environment (0013 R5).
+unset -v pw pass doc auth extra s resp phrase json COUCH_AUTH ADMIN_USER
+
 usage() {
   cat <<'EOF'
 Usage: ./liquid-sync [--dry-run] <command> [options]
@@ -14,6 +20,7 @@ Usage: ./liquid-sync [--dry-run] <command> [options]
 
 Commands:
   init      Set up couchdb.env, start the local stack and check CouchDB.
+  vault     Add a vault (database, user, LiveSync setup), or list vaults.
 
 Options:
   --dry-run Show what would change, and change nothing.
@@ -46,9 +53,145 @@ The password is never printed. Credentials go to curl on stdin.
 EOF
 }
 
+usage_vault() {
+  cat <<'EOF'
+Usage: ./liquid-sync vault <subcommand> [options]
+       ./liquid-sync vault <subcommand> --help
+
+Subcommands:
+  add <vault>   Create a vault's database and user and set it up for
+                LiveSync, or check they're in place.
+  list          List the vaults, with each one's document count.
+
+A vault is a CouchDB database and a user of the same name who is its only
+member. Devices join with that user's login, never the admin's. See
+docs/runbooks/add-device.md.
+EOF
+}
+
+usage_vault_add() {
+  cat <<'EOF'
+Usage: ./liquid-sync vault add <vault> [--dry-run] [--password-stdin] [--help]
+
+Creates, or checks, what a device needs to join <vault>:
+  - the CouchDB database <vault>
+  - its _security: <vault> as the only member, no admins
+  - the CouchDB user <vault>, with no roles (not a server admin)
+  - LiveSync's setup in the database (E2EE and Obfuscate Properties on),
+    written by the pinned LiveSync CLI image as the user <vault>. The first
+    device to join generates the vault's ID key.
+
+It reads everything before it writes, writes only what's missing, and never
+reads, changes or deletes the vault's notes. It refuses a database or user it
+didn't make: a _security that grants anyone else, a user with roles, or a
+database that holds documents but has no user or no LiveSync setup. Safe to
+run again.
+
+Setting a vault up needs podman and the running stack: the setup runs in a
+container on the stack's network, from a settings file in a private
+temporary directory (under XDG_RUNTIME_DIR, else TMPDIR) that's deleted when
+vault add exits. A vault that's already set up needs neither.
+
+A vault name is 1 to 48 characters of a-z, 0-9 and -, starting with a
+letter. archiver, replicator, the admin's name and names ending -archive,
+-archiver or -replicator are reserved.
+
+Two modes:
+  (default)         Interactive. When it creates the user, it generates a
+                    random password; when it sets the vault up, a random E2EE
+                    passphrase. It prints them once, with the server URL,
+                    database and user name. They're stored nowhere, so run
+                    this in your own terminal (never through an agent or a
+                    pipe): it refuses before any change when stdout isn't a
+                    terminal. It never changes an existing user's password,
+                    so it can't set up a vault whose user already exists.
+  --password-stdin  Apply. Reads stdin as lines: the password on line 1 and,
+                    only when the vault needs setting up, the E2EE passphrase
+                    on line 2. Each is 16 or more printable ASCII characters,
+                    kept exactly as written; close stdin after the last line.
+                    Prints neither. Creates what's missing with them, and
+                    sets an existing user's password to line 1 if it differs
+                    ("password updated": every joined device must then
+                    re-enter it). It never changes a set-up vault's
+                    passphrase.
+
+  --dry-run   Read only: print each step it would take and change nothing.
+  --help      Show this help.
+
+The last line of a successful run is "vault add: changed" or "vault add:
+unchanged". A dry run ends "vault add: would change", "vault add: unchanged"
+or "vault add: would refuse". Exit 2 means a refusal before any write; exit
+1 is a failure, possibly after a partial write: re-running is always safe.
+In interactive mode, a failure after the password or passphrase was used
+prints them marked PARTIAL, to finish with --password-stdin.
+
+  COUCHDB_URL             the CouchDB to change, default http://127.0.0.1:5984
+  LIQUID_SYNC_PUBLIC_URL  the server URL printed for devices, default
+                          COUCHDB_URL; set it to the stable Tailscale URL
+  PODMAN                  the podman to use, default podman on PATH
+EOF
+}
+
+usage_vault_list() {
+  cat <<'EOF'
+Usage: ./liquid-sync vault list [--help]
+
+Prints one line per vault: its name and document count. A vault is a
+database whose only member is a user of the same name with no roles.
+Read only; prints no secrets.
+
+  COUCHDB_URL   default http://127.0.0.1:5984
+EOF
+}
+
 dry_run=0
+apply=0
+vault=""
+pw=""
+url=""
 CONTAINER=liquid-sync-couchdb
 tmp_env=""
+
+# The pinned LiveSync CLI image (ADR 0002, 0019). Bumping it means
+# re-checking the settings script below (0013 plan step 10): it uses the
+# image's internal module path and salt.
+LIVESYNC_CLI_IMAGE=ghcr.io/vrtmrz/livesync-cli:1.0.52-cli@sha256:cf9c28ca544e5e84e8825185a81032559c5503ad812c6cd66be4a714bca78a4f
+LS_COUCH_URI="http://$CONTAINER:5984"
+# The setup containers hold the vault's secrets, so they run with as little
+# as they can: no capabilities, a read-only root, no pulls, files owned by
+# the caller, and only the settings directory mounted.
+LS_HARDEN=(--rm --cap-drop=all --security-opt no-new-privileges --read-only
+  --tmpfs /tmp --pull=never --userns=keep-id)
+# shellcheck disable=SC2016 # $1 is expanded by the container's sh
+LS_SETTINGS_SH='node /app/dist/index.cjs init-settings /data/settings.json >/dev/null && exec node --input-type=module -e "$1"'
+# Reads the secrets as JSON on stdin and writes LiveSync's settings. Errors
+# print only a code: a JSON parse error would quote the input.
+read -r -d '' LS_SETTINGS_JS <<'EOF' || true
+import fs from "node:fs";
+import { randomBytes } from "node:crypto";
+import { encryptWithEphemeralSalt } from "/app/node_modules/octagonal-wheels/dist/encryption/hkdf.js";
+const SALT_OF_PASSPHRASE = "rHGMPtr6oWw7VSa3W3wpa8fT8U";
+const f = "/data/settings.json";
+try {
+  const inp = JSON.parse(fs.readFileSync(0, "utf8"));
+  const s = JSON.parse(fs.readFileSync(f, "utf8"));
+  fs.chmodSync(f, 0o600);
+  // A throwaway ID key, never shown: the setup writes no document keyed by
+  // it, and the first device to join generates the vault's real one.
+  const key = randomBytes(32).toString("hex");
+  Object.assign(s, {
+    couchDB_URI: inp.uri, couchDB_USER: inp.user, couchDB_PASSWORD: inp.password,
+    couchDB_DBNAME: inp.db, encrypt: true, passphrase: inp.passphrase,
+    usePathObfuscation: true, idDerivationVersion: 1, idDerivationKey: "",
+    encryptedIdDerivationKey: await encryptWithEphemeralSalt(key, "*" + SALT_OF_PASSPHRASE),
+    isConfigured: true,
+  });
+  fs.writeFileSync(f, JSON.stringify(s, null, 2));
+} catch (e) {
+  console.error("settings: " + (e && e.code ? e.code : "failed"));
+  process.exit(1);
+}
+EOF
 
 file_mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 
@@ -62,8 +205,7 @@ create_env_file() {
   grep -q '^COUCHDB_PASSWORD=' "$example" \
     || die "init: no COUCHDB_PASSWORD= line in $example"
 
-  # Every stage reads finite input, so nothing dies of SIGPIPE under pipefail.
-  pass="$(head -c 48 /dev/urandom | base64 | LC_ALL=C tr -dc 'A-Za-z0-9' | cut -c1-32)"
+  pass="$(random_password)"
   [ "${#pass}" -eq 32 ] || die "init: couldn't generate a password"
 
   trap cleanup_tmp_env EXIT
@@ -152,11 +294,7 @@ cmd_init() {
   fi
 
   # 3. Wait for CouchDB.
-  local user pass
-  user="$(env_value "$env_file" COUCHDB_USER)" || die "init: COUCHDB_USER not found in couchdb.env"
-  pass="$(env_value "$env_file" COUCHDB_PASSWORD)" || die "init: COUCHDB_PASSWORD not found in couchdb.env"
-  [ -n "$user" ] && [ -n "$pass" ] || die "init: COUCHDB_USER or COUCHDB_PASSWORD is empty in couchdb.env"
-  COUCH_AUTH="$(curl_auth_line "$user" "$pass")"
+  load_admin_env "$root" "init:"
   wait_for_couch "$url" "$timeout" \
     || die "init: CouchDB didn't answer at $url/_up within ${timeout}s"
   info "init: CouchDB is up at $url"
@@ -172,6 +310,584 @@ cmd_init() {
   info "init: done"
 }
 
+# Exit 2 with a message: a refusal before any write.
+refuse() { echo "$PROG: $*" >&2; exit 2; }
+
+# True when NAME is a valid vault name (0013 R2). Prints nothing. The C
+# locale keeps the character ranges to plain ASCII letters and digits.
+vault_name_ok() {
+  local LC_ALL=C name="$1" re='^[a-z][a-z0-9-]{0,47}$'
+  [[ $name =~ $re ]] || return 1
+  case "$name" in
+    archiver|replicator|*-archive|*-archiver|*-replicator) return 1 ;;
+  esac
+}
+
+vault_check_name() {
+  vault_name_ok "$1" \
+    || refuse "vault add: invalid vault name: want 1 to 48 of a-z, 0-9 and -, starting with a letter, and not archiver, replicator or a name ending -archive, -archiver or -replicator"
+}
+
+# True when pw is 16 or more bytes, all printable ASCII (0x20 to 0x7e).
+# The C locale makes ${#pw} count bytes and the range match bytes.
+vault_password_ok() {
+  local LC_ALL=C s="$1"
+  [ "${#s}" -ge 16 ] || return 1
+  case "$s" in *[!\ -~]*) return 1 ;; esac
+}
+
+# Apply mode (0013 R14): the password is the first line of stdin, exactly as
+# written. It lives only in this unexported shell variable, and reaches curl
+# only inside an escaped config line on curl's own stdin.
+vault_add_read_password() {
+  [ ! -t 0 ] || refuse "vault add: --password-stdin reads the password from a pipe or file, not a terminal"
+  pw=""
+  IFS= read -r pw || true
+  vault_password_ok "$pw" \
+    || refuse "vault add: the password on stdin must be one line of 16 or more printable ASCII characters (0x20 to 0x7e)"
+}
+
+# Apply mode: the passphrase is line 2, read only once the reads show the
+# vault needs setting up, so a caller that sends one line never blocks.
+vault_add_read_passphrase() {
+  phrase=""
+  IFS= read -r phrase || true
+  vault_password_ok "$phrase" \
+    || vault_refuse "setting $vault up for LiveSync needs the E2EE passphrase on line 2 of stdin: 16 or more printable ASCII characters (0x20 to 0x7e)"
+}
+
+# CouchDB requests for the vault commands. req_as sets status and body; it
+# runs in the main shell (never inside $(...)), so its die exits the script.
+# A curl failure or a missing status is a failure, never success (0013 R10).
+# Usage: req_as AUTH_LINE METHOD PATH [EXTRA_CONFIG]; req METHOD PATH [...]
+status=""
+body=""
+ctx=vault
+req_as() {
+  local resp
+  resp="$(couch_req "$1" "$2" "$url" "$3" "${4:-}")" \
+    || die "$ctx: can't reach CouchDB at $url ($2 $3)"
+  status="${resp##*$'\n'}"
+  body="${resp%$'\n'*}"
+  # CouchDB ends each body with a newline; the shape checks anchor on }.
+  body="${body%$'\n'}"
+  case "$status" in
+    [0-9][0-9][0-9]) ;;
+    *) die "$ctx: no HTTP status from CouchDB for $2 $3" ;;
+  esac
+}
+req() { req_as "$COUCH_AUTH" "$@"; }
+unexpected() {
+  case "$status" in
+    401|403) die "$ctx: CouchDB refused the admin credentials (HTTP $status from $1)" ;;
+    *) die "$ctx: unexpected HTTP $status from $1" ;;
+  esac
+}
+
+# Set url from COUCHDB_URL and check CouchDB is up with the admin login.
+vault_up() {
+  url="${COUCHDB_URL:-http://127.0.0.1:5984}"
+  url="${url%/}"
+  req GET /_up
+  [ "$status" = 200 ] || unexpected "GET /_up"
+}
+
+cmd_vault() {
+  local sub="${1:-}"
+  case "$sub" in
+    ''|-h|--help) usage_vault; exit 0 ;;
+    add) shift; cmd_vault_add "$@" ;;
+    list) shift; cmd_vault_list "$@" ;;
+    *) usage_vault >&2; echo "$PROG: vault: unknown subcommand: $sub" >&2; exit 2 ;;
+  esac
+}
+
+# vault add's state: what the reads found, and what the decision wants.
+db_exists=0
+doc_count=0
+sec_class=none
+user_exists=0
+user_body=""
+user_rev=""
+pw_matches=0
+want_db=0
+want_security=0
+want_user=0
+want_password=0
+want_setup=0
+ls_milestone=404
+ls_params=404
+ls_version=404
+ls_net=""
+phrase=""
+settings_dir=""
+# What the join block shows, and whether a failure must still show it.
+join_user=0
+join_setup=0
+join_armed=0
+changed=0
+# A refusal exits 2 when it comes before any write. After a write (the 412
+# re-check) it exits 1, because the vault may then be partly done.
+refuse_code=2
+
+# Refuse per 0013 R7. In a dry run, before any write, it reports what a real
+# run would do instead, and ends with 0013 R15's "would refuse" line.
+vault_refuse() {
+  if [ "$dry_run" -eq 1 ] && [ "$refuse_code" -eq 2 ]; then
+    info "vault add: would refuse: $*"
+    info "vault add: would refuse"
+    exit 0
+  fi
+  echo "$PROG: vault add: $*" >&2
+  exit "$refuse_code"
+}
+
+vault_add_read_db() {
+  req GET "/$vault"
+  case "$status" in
+    200)
+      db_exists=1
+      doc_count="$(json_num doc_count "$body")" \
+        || die "vault add: can't read doc_count from GET /$vault"
+      ;;
+    404) db_exists=0; doc_count=0 ;;
+    *) unexpected "GET /$vault" ;;
+  esac
+}
+
+vault_add_read_security() {
+  sec_class=none
+  [ "$db_exists" -eq 1 ] || return 0
+  req GET "/$vault/_security"
+  [ "$status" = 200 ] || unexpected "GET /$vault/_security"
+  sec_class="$(security_class "$vault" "$body")"
+}
+
+vault_add_read_user() {
+  req GET "/_users/org.couchdb.user:$vault"
+  case "$status" in
+    200)
+      user_exists=1
+      user_body="$body"
+      user_rev="$(json_str _rev "$body" || true)"
+      ;;
+    404) user_exists=0 ;;
+    *) unexpected "GET /_users/org.couchdb.user:$vault" ;;
+  esac
+}
+
+# LiveSync's setup: the milestone and sync parameters, and, when there's no
+# milestone and one document, whether it's LiveSync's version document,
+# which a setup writes before the milestone.
+vault_add_read_livesync() {
+  ls_milestone=404 ls_params=404 ls_version=404
+  [ "$db_exists" -eq 1 ] || return 0
+  req GET "/$vault/_local/obsydian_livesync_milestone"
+  case "$status" in
+    200|404) ls_milestone="$status" ;;
+    *) unexpected "GET /$vault/_local/obsydian_livesync_milestone" ;;
+  esac
+  req GET "/$vault/_local/obsidian_livesync_sync_parameters"
+  case "$status" in
+    200|404) ls_params="$status" ;;
+    *) unexpected "GET /$vault/_local/obsidian_livesync_sync_parameters" ;;
+  esac
+  if [ "$ls_milestone" = 404 ] && [ "$doc_count" -eq 1 ]; then
+    req GET "/$vault/obsydian_livesync_version"
+    case "$status" in
+      200|404) ls_version="$status" ;;
+      *) unexpected "GET /$vault/obsydian_livesync_version" ;;
+    esac
+  fi
+}
+
+# Apply mode: does the supplied password log in as the user? /_session
+# answers 200 or 401 whatever state the database is in (0013 R14). A 200
+# must name the user: an unauthenticated 200 has a null name, and is never
+# taken as a match.
+vault_add_read_session() {
+  local auth
+  auth="$(curl_auth_line "$vault" "$pw")"
+  req_as "$auth" GET /_session
+  case "$status" in
+    200)
+      [[ $body == *'"userCtx":{"name":"'"$vault"'"'* ]] \
+        || die "vault add: GET /_session didn't authenticate as $vault"
+      pw_matches=1
+      ;;
+    401) pw_matches=0 ;;
+    *) die "vault add: unexpected HTTP $status from GET /_session as $vault" ;;
+  esac
+}
+
+# Apply 0013 R7 to what the reads found, then decide the writes.
+vault_add_decide() {
+  want_db=0 want_security=0 want_user=0 want_password=0
+  [ "$sec_class" != foreign ] \
+    || vault_refuse "the database $vault has a _security that grants others (names or roles) access; it isn't one vault add made, so it's left alone"
+  if [ "$user_exists" -eq 1 ] && ! user_no_roles "$user_body"; then
+    vault_refuse "the user $vault has roles (or a document vault add can't read); it isn't one vault add made, so it's left alone"
+  fi
+  if [ "$db_exists" -eq 1 ] && [ "$user_exists" -eq 0 ] && [ "$doc_count" -gt 0 ] \
+    && [ "$sec_class" != ours ]; then
+    vault_refuse "the database $vault holds $doc_count documents but has no user $vault; it isn't a vault, so it's left alone"
+  fi
+  [ "$db_exists" -eq 1 ] || want_db=1
+  if [ "$want_db" -eq 1 ] || [ "$sec_class" = default ]; then
+    want_security=1
+  fi
+  [ "$user_exists" -eq 1 ] || want_user=1
+  if [ "$apply" -eq 1 ] && [ "$user_exists" -eq 1 ] && [ "$pw_matches" -eq 0 ]; then
+    want_password=1
+    # The update PUTs the whole document, so a field it doesn't rewrite would
+    # be lost, and a _rev it can't read would make the PUT unsafe.
+    ! user_extra_keys "$user_body" \
+      || vault_refuse "the user $vault's document has fields beyond a plain user's, which a password update would drop; it's left alone"
+    [[ $user_rev =~ ^[0-9]+-[0-9a-f]+$ ]] \
+      || vault_refuse "can't read the user $vault's _rev"
+  fi
+  # LiveSync's setup. A database holding notes but no milestone isn't one
+  # vault add set up, and a setup could clash with what's there.
+  want_setup=0
+  if [ "$db_exists" -eq 0 ]; then
+    want_setup=1
+  elif [ "$ls_milestone" = 200 ]; then
+    [ "$ls_params" = 200 ] \
+      || vault_refuse "the database $vault has a LiveSync milestone but no sync parameters: a setup was cut short, and devices may use a salt vault add can't know. For a test vault, use the teardown in docs/runbooks/add-device.md, then run vault add again"
+  elif [ "$doc_count" -eq 0 ] || { [ "$doc_count" -eq 1 ] && [ "$ls_version" = 200 ]; }; then
+    want_setup=1
+  else
+    vault_refuse "the database $vault holds $doc_count documents but no LiveSync setup; it isn't a vault vault add set up, so it's left alone"
+  fi
+  if [ "$want_setup" -eq 1 ] && [ "$apply" -eq 0 ] && [ "$user_exists" -eq 1 ]; then
+    vault_refuse "$vault needs setting up for LiveSync, but its user already exists, so its password isn't known here; use --password-stdin with the password on line 1 and a new passphrase on line 2"
+  fi
+}
+
+JSON_CT='header = "Content-Type: application/json"'
+
+vault_add_write_db() {
+  req PUT "/$vault"
+  case "$status" in
+    201|202) info "vault add: database $vault created"; changed=1 ;;
+    412)
+      # Another writer created it since the read. Check it again as if it had
+      # been there all along; a refusal now exits 1.
+      info "vault add: database $vault was created by another writer; checking it again"
+      refuse_code=1
+      vault_add_read_db
+      vault_add_read_security
+      vault_add_read_livesync
+      vault_add_decide
+      ;;
+    *) unexpected "PUT /$vault" ;;
+  esac
+}
+
+vault_add_write_security() {
+  local sec='{"admins":{"names":[],"roles":[]},"members":{"names":["'"$vault"'"],"roles":[]}}'
+  req PUT "/$vault/_security" "data-binary = \"$(escape "$sec")\"
+$JSON_CT"
+  case "$status" in
+    200|201) info "vault add: $vault/_security set: member $vault only, no admins"; changed=1 ;;
+    *) unexpected "PUT /$vault/_security" ;;
+  esac
+}
+
+# Print what a device needs to join by hand, with the secrets made in this
+# run, once. "partial" marks a run that failed after they were used.
+vault_add_print_join() {
+  local public="${LIQUID_SYNC_PUBLIC_URL:-$url}"
+  if [ "${1:-}" = partial ]; then
+    info "PARTIAL: vault add failed after this was set. Store it, then finish with ./liquid-sync vault add $vault --password-stdin (the password on line 1, the passphrase on line 2)."
+  fi
+  info "vault add: to join a device by hand, follow docs/runbooks/add-device.md with:"
+  info "  Server URL: $public"
+  info "  Database:   $vault"
+  info "  Username:   $vault"
+  [ "$join_user" -eq 0 ] || printf '  Password:   %s\n' "$pw"
+  if [ "$join_setup" -eq 1 ]; then
+    printf '  Passphrase: %s\n' "$phrase"
+    info '  ID key:     none yet: the first device to join chooses "Generate a random ID key"; store the recovery code it shows'
+  fi
+  info "Shown only now and stored nowhere: put them in your password manager."
+}
+
+vault_add_write_user() {
+  local doc
+  doc='{"name":"'"$vault"'","password":"'"$(json_escape "$pw")"'","roles":[],"type":"user"}'
+  req PUT "/_users/org.couchdb.user:$vault" "data-binary = \"$(escape "$doc")\"
+$JSON_CT"
+  case "$status" in
+    201|202)
+      changed=1
+      info "vault add: user $vault created"
+      if [ "$apply" -eq 0 ]; then join_user=1; join_armed=1; fi
+      ;;
+    409)
+      # Another writer created the user since the read. Its password isn't
+      # ours, so print none. Apply mode fails so the next apply checks it.
+      [ "$apply" -eq 0 ] \
+        || die "vault add: user $vault was created by another writer meanwhile; run it again to check its password"
+      [ "$want_setup" -eq 0 ] \
+        || die "vault add: user $vault was created by another writer meanwhile, so its password isn't known here; finish with --password-stdin"
+      info "vault add: user $vault was created by another writer meanwhile; no password to show"
+      ;;
+    *) unexpected "PUT /_users/org.couchdb.user:$vault" ;;
+  esac
+}
+
+# Apply mode: set an existing user's password, keeping roles []. A 409 means
+# the document changed since the read, so it fails rather than retrying.
+vault_add_write_password() {
+  local doc
+  doc='{"_id":"org.couchdb.user:'"$vault"'","_rev":"'"$user_rev"'","name":"'"$vault"'","password":"'"$(json_escape "$pw")"'","roles":[],"type":"user"}'
+  req PUT "/_users/org.couchdb.user:$vault" "data-binary = \"$(escape "$doc")\"
+$JSON_CT"
+  case "$status" in
+    201|202) info "vault add: user $vault: password updated (every joined device must re-enter it)"; changed=1 ;;
+    409) die "vault add: user $vault changed since it was read; run it again" ;;
+    *) unexpected "PUT /_users/org.couchdb.user:$vault" ;;
+  esac
+}
+
+# Interactive mode prints the secrets it makes, so it needs a terminal
+# (0013 R5).
+vault_add_needs_tty() {
+  [ "$apply" -eq 0 ] && { [ "$want_user" -eq 1 ] || [ "$want_setup" -eq 1 ]; }
+}
+
+# Before any write: the passphrase (interactive), the image, the stack's
+# network, and the settings file in a private directory. Anything failing
+# here fails with nothing changed.
+vault_add_prepare_livesync() {
+  local p net base json
+  p="$(podman_bin)"
+  command -v "$p" >/dev/null 2>&1 \
+    || die "vault add: setting $vault up for LiveSync needs podman, and none was found ($p); nothing was changed"
+  if [ "$apply" -eq 0 ]; then
+    phrase="$(random_password)"
+    [ "${#phrase}" -eq 32 ] || die "vault add: couldn't generate a passphrase"
+  fi
+  if ! "$p" image exists "$LIVESYNC_CLI_IMAGE" >/dev/null 2>&1; then
+    info "vault add: pulling $LIVESYNC_CLI_IMAGE"
+    "$p" pull "$LIVESYNC_CLI_IMAGE" >&2 \
+      || die "vault add: couldn't pull $LIVESYNC_CLI_IMAGE; nothing was changed"
+  fi
+  # shellcheck disable=SC2016 # a Go template, not shell
+  net="$("$p" inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$CONTAINER" 2>/dev/null)" \
+    || net=""
+  ls_net="${net%% *}"
+  [ -n "$ls_net" ] \
+    || die "vault add: can't find the $CONTAINER container's network; is the stack running? Nothing was changed"
+  base="${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}"
+  settings_dir="$(mktemp -d "${base%/}/liquid-sync-vault.XXXXXX")" \
+    || die "vault add: couldn't make a temporary directory under $base; nothing was changed"
+  { chmod 700 "$settings_dir" && mkdir -m 700 "$settings_dir/db" "$settings_dir/vault"; } \
+    || die "vault add: couldn't prepare $settings_dir; nothing was changed"
+  json='{"uri":"'"$LS_COUCH_URI"'","user":"'"$vault"'","password":"'"$(json_escape "$pw")"'","db":"'"$vault"'","passphrase":"'"$(json_escape "$phrase")"'"}'
+  printf '%s' "$json" \
+    | "$p" run -i "${LS_HARDEN[@]}" --network none -v "$settings_dir:/data:Z" \
+      --entrypoint sh "$LIVESYNC_CLI_IMAGE" -c "$LS_SETTINGS_SH" _ "$LS_SETTINGS_JS" >/dev/null \
+    || die "vault add: couldn't write the LiveSync settings; nothing was changed"
+}
+
+# The setup run: LiveSync's CLI, as the vault's user, syncs an empty vault
+# folder, which writes the sync parameters and the milestone. Its output
+# isn't shown: it can quote the login.
+vault_add_write_livesync() {
+  local p rc=0
+  p="$(podman_bin)"
+  join_setup=1
+  [ "$apply" -eq 1 ] || join_armed=1
+  changed=1
+  "$p" run "${LS_HARDEN[@]}" --network "$ls_net" -v "$settings_dir:/data:Z" \
+    -e LIVESYNC_DB_PATH=/data/db "$LIVESYNC_CLI_IMAGE" \
+    --settings /data/settings.json --vault /data/vault sync </dev/null >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] || die "vault add: the LiveSync setup run failed (exit $rc)"
+  db_exists=1
+  vault_add_read_livesync
+  [ "$ls_milestone" = 200 ] && [ "$ls_params" = 200 ] \
+    || die "vault add: the LiveSync setup run finished, but its milestone or sync parameters are missing"
+  info "vault add: LiveSync setup written (E2EE, Obfuscate Properties; the first device sets the ID key)"
+}
+
+# Delete the settings directory, which holds the vault's secrets, on every
+# exit path (0013 R5). Files a rootless container wrote may need podman's
+# user namespace to delete; the path is printed only if they survive.
+vault_add_cleanup() {
+  [ -n "$settings_dir" ] && [ -e "$settings_dir" ] || return 0
+  rm -rf "$settings_dir" 2>/dev/null || true
+  if [ -e "$settings_dir" ]; then
+    "$(podman_bin)" unshare rm -rf "$settings_dir" >/dev/null 2>&1 || true
+  fi
+  [ ! -e "$settings_dir" ] \
+    || echo "$PROG: vault add: couldn't delete $settings_dir, which holds the vault's secrets; delete it yourself" >&2
+}
+
+vault_add_on_exit() {
+  local rc=$?
+  if [ "$rc" -ne 0 ] && [ "$join_armed" -eq 1 ]; then vault_add_print_join partial; fi
+  vault_add_cleanup
+}
+
+vault_add_report_dry_run() {
+  if [ "$want_db" -eq 1 ]; then info "vault add: would create database $vault"
+  else info "vault add: database $vault: in place"; fi
+  if [ "$want_security" -eq 1 ]; then info "vault add: would set $vault/_security: member $vault only, no admins"
+  else info "vault add: $vault/_security: in place"; fi
+  if [ "$want_user" -eq 1 ]; then
+    if [ "$apply" -eq 1 ]; then info "vault add: would create user $vault with the password from stdin"
+    else info "vault add: would create user $vault and print its new password"; fi
+  elif [ "$want_password" -eq 1 ]; then
+    info "vault add: user $vault: in place; would update password"
+  else
+    info "vault add: user $vault: in place, password unchanged"
+  fi
+  if [ "$want_setup" -eq 1 ]; then
+    info "vault add: would set up LiveSync (E2EE, Obfuscate Properties; the first device sets the ID key)"
+  else
+    info "vault add: LiveSync setup: in place"
+  fi
+  if vault_add_needs_tty && [ ! -t 1 ]; then
+    info "vault add: would refuse: not a terminal (run it in your own terminal, or use --password-stdin)"
+    info "vault add: would refuse"
+  elif [ $((want_db + want_security + want_user + want_password + want_setup)) -gt 0 ]; then
+    info "vault add: would change"
+  else
+    info "vault add: unchanged"
+  fi
+}
+
+cmd_vault_add() {
+  local arg name="" have_name=0
+  for arg in "$@"; do
+    case "$arg" in
+      -h|--help) usage_vault_add; exit 0 ;;
+      --dry-run) dry_run=1 ;;
+      --password-stdin) apply=1 ;;
+      -*) usage_vault_add >&2; echo "$PROG: vault add: unknown option: $arg" >&2; exit 2 ;;
+      *)
+        if [ "$have_name" -eq 1 ]; then
+          usage_vault_add >&2; echo "$PROG: vault add: one vault name only" >&2; exit 2
+        fi
+        name="$arg"; have_name=1
+        ;;
+    esac
+  done
+  if [ "$have_name" -eq 0 ]; then
+    usage_vault_add >&2; echo "$PROG: vault add: missing vault name" >&2; exit 2
+  fi
+
+  # 1. Every refusal here comes before any request to CouchDB.
+  vault_check_name "$name"
+  vault="$name"
+  [ "$apply" -eq 0 ] || vault_add_read_password
+  load_admin_env "$root" "vault add:"
+  [ "$vault" != "$ADMIN_USER" ] || refuse "vault add: '$vault' is the CouchDB admin's name"
+  ctx="vault add"
+  vault_up
+
+  # 2-4. Read everything, then decide. Nothing is written before this.
+  vault_add_read_db
+  vault_add_read_security
+  vault_add_read_livesync
+  vault_add_read_user
+  if [ "$apply" -eq 1 ] && [ "$user_exists" -eq 1 ]; then
+    vault_add_read_session
+  fi
+  vault_add_decide
+  if [ "$apply" -eq 1 ] && [ "$want_setup" -eq 1 ]; then
+    vault_add_read_passphrase
+  fi
+
+  # 5. A dry run stops here.
+  if [ "$dry_run" -eq 1 ]; then
+    vault_add_report_dry_run
+    exit 0
+  fi
+
+  # 6. The terminal check comes before any write.
+  if vault_add_needs_tty && [ ! -t 1 ]; then
+    refuse "vault add: stdout isn't a terminal, and vault add would print $vault's new password or passphrase; run it in your own terminal (never through an agent or a pipe), or use --password-stdin"
+  fi
+
+  # 7. Secrets and settings, before any write.
+  trap vault_add_on_exit EXIT
+  trap 'exit 1' INT TERM HUP
+  if [ "$apply" -eq 0 ] && [ "$want_user" -eq 1 ]; then
+    pw="$(random_password)"
+    [ "${#pw}" -eq 32 ] || die "vault add: couldn't generate a password"
+  fi
+  [ "$want_setup" -eq 0 ] || vault_add_prepare_livesync
+
+  # 8-11. The writes: the database, its _security, the user, then LiveSync's
+  # setup as that user.
+  if [ "$want_db" -eq 1 ]; then vault_add_write_db
+  else info "vault add: database $vault: in place"; fi
+  if [ "$want_security" -eq 1 ]; then vault_add_write_security
+  else info "vault add: $vault/_security: in place"; fi
+  if [ "$want_user" -eq 1 ]; then
+    vault_add_write_user
+  elif [ "$want_password" -eq 1 ]; then
+    vault_add_write_password
+  else
+    info "vault add: user $vault: in place, password unchanged (to join a device, see docs/runbooks/add-device.md)"
+  fi
+  if [ "$want_setup" -eq 1 ]; then vault_add_write_livesync
+  else info "vault add: LiveSync setup: in place"; fi
+  if [ "$apply" -eq 0 ] && { [ "$join_user" -eq 1 ] || [ "$join_setup" -eq 1 ]; }; then
+    vault_add_print_join
+  fi
+  join_armed=0
+  if [ "$changed" -eq 1 ]; then info "vault add: changed"; else info "vault add: unchanged"; fi
+}
+
+cmd_vault_list() {
+  local arg
+  for arg in "$@"; do
+    case "$arg" in
+      -h|--help) usage_vault_list; exit 0 ;;
+      *) usage_vault_list >&2; echo "$PROG: vault list: unknown argument: $arg" >&2; exit 2 ;;
+    esac
+  done
+  load_admin_env "$root" "vault list:"
+  ctx="vault list"
+  vault_up
+
+  req GET /_all_dbs
+  [ "$status" = 200 ] || unexpected "GET /_all_dbs"
+  # CouchDB database names hold no quotes or commas, so the compact array
+  # splits on commas. Names that can't be vaults (_users, _replicator, ...)
+  # are dropped before any request is built from them.
+  local list db rows="" count
+  list="${body#[}"
+  list="${list%]}"
+  list="$(printf '%s' "$list" | tr ',' '\n' | tr -d '"')"
+  while IFS= read -r db; do
+    vault_name_ok "$db" || continue
+    req GET "/$db/_security"
+    [ "$status" = 200 ] || unexpected "GET /$db/_security"
+    [ "$(security_class "$db" "$body")" = ours ] || continue
+    req GET "/_users/org.couchdb.user:$db"
+    case "$status" in
+      200) user_no_roles "$body" || continue ;;
+      404) continue ;;
+      *) unexpected "GET /_users/org.couchdb.user:$db" ;;
+    esac
+    req GET "/$db"
+    [ "$status" = 200 ] || unexpected "GET /$db"
+    count="$(json_num doc_count "$body")" || die "vault list: can't read doc_count from GET /$db"
+    rows="$rows$db"$'\t'"$count"$'\n'
+  done <<<"$list"
+
+  if [ -z "$rows" ]; then
+    info "no vaults"
+  else
+    printf 'vault\tdocs\n%s' "$rows"
+  fi
+}
+
 main() {
   local cmd=""
   while [ "$#" -gt 0 ]; do
@@ -185,6 +901,7 @@ main() {
   case "$cmd" in
     '') usage ;;
     init) cmd_init "$@" ;;
+    vault) cmd_vault "$@" ;;
     *) usage >&2; echo "$PROG: unknown command: $cmd" >&2; exit 2 ;;
   esac
 }

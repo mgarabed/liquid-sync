@@ -5,8 +5,9 @@ through syncing a copy of the fixture vault from Obsidian with Self-hosted
 LiveSync. Use it to prove `config/20-livesync.ini` works before changing it or
 upgrading the plugin. Never point it at a real vault.
 
-Phase 2's `vault add` will replace the setup section. Until then, these are the
-steps.
+The setup uses `./liquid-sync vault add`. To join devices the way a real
+vault does, with the vault's own login from the start, follow
+[add-device.md](add-device.md) instead of the manual checklist here.
 
 The same steps work against a real host over HTTPS. [Over HTTPS through
 svc:liquid-sync](#over-https-through-svcliquid-sync) lists what changes, and
@@ -18,8 +19,9 @@ stack before the host tool could install it.
 - The stack is up and its config checks clean: run `./liquid-sync init`
   (see the README's "Run locally"). It ends with `init: done`.
 - Run the shell steps below in **bash**. zsh's `read -p` does something else.
-- Pick a throwaway secret for the test user. You'll type it into Obsidian, so
-  avoid `"` and `\` (the helpers below don't escape them).
+- Pick a throwaway secret for the test user, 16 or more characters. You'll
+  type it into Obsidian, so avoid `"` and `\` (the helpers below don't escape
+  them).
 
 ## Setup
 
@@ -31,6 +33,7 @@ COUCH=http://127.0.0.1:5984
 read -rp 'CouchDB admin user: ' ADMIN_USER
 read -rsp 'CouchDB admin password (COUCHDB_PASSWORD in couchdb.env): ' ADMIN_PASS; echo
 read -rsp 'New password for livesync-test: ' TEST_PASS; echo
+read -rsp 'New E2EE passphrase for livesync-test: ' TEST_PHRASE; echo
 ```
 
 Against a host over HTTPS, use [its credentials block](#credentials-on-the-mac)
@@ -44,28 +47,23 @@ as_admin()  { printf 'user = "%s:%s"\n' "$ADMIN_USER" "$ADMIN_PASS" | curl -sS -
 as_tester() { printf 'user = "livesync-test:%s"\n' "$TEST_PASS" | curl -sS --config - -w '\nHTTP %{http_code}\n' "$@"; }
 ```
 
-Then create the database, the user, and the database's member list. Each step
-is idempotent. A second run gives `412` (database exists) and `409` (user
-exists), and `_security` is simply rewritten (`200`).
+Then create the database, the user, and the database's member list, and set
+it up for LiveSync, with `vault add`. It reads `couchdb.env` itself and takes
+the test user's password and the E2EE passphrase on stdin, so nothing secret
+is printed or in argv. Run it again and it reports each part as in place.
 
 ```bash
-# 1. The database, created by the server admin.
-as_admin -X PUT "$COUCH/livesync-test"
-
-# 2. The user. No roles, so it's not a server admin. The body travels in the
-#    same curl config on stdin as the admin login, so no secret is in argv.
-#    (Not a <(...) process substitution: macOS's bash 3.2 closes its file
-#    before curl can read it.)
-printf 'user = "%s:%s"\ndata-binary = "{\\"name\\":\\"livesync-test\\",\\"password\\":\\"%s\\",\\"roles\\":[],\\"type\\":\\"user\\"}"\n' "$ADMIN_USER" "$ADMIN_PASS" "$TEST_PASS" \
-  | curl -sS --config - -w '\nHTTP %{http_code}\n' -X PUT -H 'Content-Type: application/json' \
-    "$COUCH/_users/org.couchdb.user:livesync-test"
-
-# 3. Make the user a member of this database only. A 404 here means the
-#    database doesn't exist: run step 1 first.
-as_admin -X PUT "$COUCH/livesync-test/_security" \
-  -H 'Content-Type: application/json' \
-  -d '{"admins":{"names":[],"roles":[]},"members":{"names":["livesync-test"],"roles":[]}}'
+printf '%s\n%s\n' "$TEST_PASS" "$TEST_PHRASE" | ./liquid-sync vault add livesync-test --password-stdin
 ```
+
+The manual checklist below overwrites the server as the admin (step 7), which
+replaces that setup with the device's own; that's the point of this config
+test, and why it isn't how a real vault joins.
+
+`vault add` reads `couchdb.env` from its own checkout. A host installed by hand
+keeps its `couchdb.env` beside the quadlets and has no checkout, so against a
+host over HTTPS, use the host tool's `vault add` once it runs one; until
+then this runbook's HTTPS path isn't covered by `vault add`.
 
 ### Check the user is confined to its database
 
@@ -152,8 +150,9 @@ paste it anywhere.
    database needs a server admin. A members-only user, or even an admin of
    just that database, can't do it. The new database comes back with the
    default admin-only `_security`, so the test user has lost its access.
-8. Give `livesync-test` its access back by re-running setup step 3 (the
-   `_security` members PUT). It's idempotent.
+8. Give `livesync-test` its access back by re-running the setup's `vault add`.
+   It sees the admin-only `_security` that Overwrite left, and puts the member
+   back.
 9. In LiveSync's settings, change the remote login to `livesync-test` and its
    secret. Keep the URL and the database.
    - If it offers to rebuild, fetch or overwrite, **decline**. The database is
@@ -197,7 +196,7 @@ as_admin -X DELETE "$COUCH/livesync-test"
 as_admin -X DELETE "$COUCH/other-test"
 rev=$(as_admin "$COUCH/_users/org.couchdb.user:livesync-test" | sed -n 's/.*"_rev":"\([^"]*\)".*/\1/p')
 as_admin -X DELETE "$COUCH/_users/org.couchdb.user:livesync-test?rev=$rev"
-unset ADMIN_PASS TEST_PASS COUCHDB_PASSWORD COUCHDB_USER
+unset ADMIN_PASS TEST_PASS TEST_PHRASE COUCHDB_PASSWORD COUCHDB_USER
 ```
 
 Then close the vault in Obsidian and delete its copy. Or drop everything at
@@ -228,6 +227,7 @@ export COUCHDB_USER=admin COUCHDB_PASSWORD="$(ssh <host> "sed -n 's/^COUCHDB_PAS
 COUCH=https://liquid-sync.<tailnet>.ts.net
 ADMIN_USER=$COUCHDB_USER; ADMIN_PASS=$COUCHDB_PASSWORD
 read -rsp 'New password for livesync-test: ' TEST_PASS; echo
+read -rsp 'New E2EE passphrase for livesync-test: ' TEST_PHRASE; echo
 ```
 
 Then paste the [Helpers](#helpers) block. Skip Setup's credentials block,
