@@ -51,7 +51,7 @@ Each step leaves `sdlc verify` green. Tests land with the code they prove.
     - `default`: every `names` list is empty and every `roles` list is `[]` or `["_admin"]`. That covers both `{}` and CouchDB 3's `{"members":{"roles":["_admin"]},"admins":{"roles":["_admin"]}}`.
     - anything else is `foreign`. That includes a body with a `\` or nested braces the extractor can't read: unparseable fails closed.
   - Replace `cmd_init`'s inline credential block with `load_admin_env`. `test/liquid-sync-init.sh` must pass unchanged.
-- [ ] 2. **Dispatch, help and names (0013 AC1, AC2).**
+- [x] 2. **Dispatch, help and names (0013 AC1, AC2).**
   - `main` gains `vault)`. `cmd_vault` handles `add`, `list`, `--help`, and no argument (usage, exit 0).
   - Add `usage_vault`, `usage_vault_add` (documents `--dry-run`, `--password-stdin`, `COUCHDB_URL` and `LIQUID_SYNC_PUBLIC_URL`) and `usage_vault_list`.
   - `vault_name_ok NAME`, a predicate that returns 0 or 1 and prints nothing: R2's regex through bash `[[ =~ ]]` under `local LC_ALL=C`, plus the reserved names and suffixes. `vault_check_name` wraps it and exits 2 with a message. `vault list` uses the predicate.
@@ -66,7 +66,7 @@ Each step leaves `sdlc verify` green. Tests land with the code they prove.
     - answers 415 to a body sent without the JSON content type
     - prints body, newline, status, as `-w '\n%{http_code}'` would
   - Cases "help and dispatch" and "names".
-- [ ] 3. **`vault add` reads, decision and dry run (0013 AC6, AC7).**
+- [x] 3. **`vault add` reads, decision and dry run (0013 AC6, AC7).**
   - Steps 1 to 5 of the spec's Design, as separate functions, starting with `vault_up`: `GET /_up` as the admin, where anything but 200 fails (0013 R10). `vault list` calls it too.
     - `vault_add_read_db`, `vault_add_read_security`, `vault_add_read_user`
     - `vault_add_decide`, which sets `want_db`, `want_security`, `want_user` and `want_password` and refuses per 0013 R7 with exit 2
@@ -75,7 +75,7 @@ Each step leaves `sdlc verify` green. Tests land with the code they prove.
   - `--dry-run` is accepted globally and after `add`.
   - The writes don't exist yet. Until step 4, a non-dry-run call that reaches the write phase dies with "not implemented", and no test reaches it.
   - Cases: every AC6 refusal (except the 412 race, which needs step 4), and AC7's dry-run cases, including "dry run, not a terminal" and its `vault add: would refuse` line.
-- [ ] 4. **Interactive writes (0013 AC3, AC4, AC5, AC9).**
+- [x] 4. **Interactive writes (0013 AC3, AC4, AC5, AC9).**
   - `vault_add_write_db`: on 412, re-read and re-run `vault_add_decide`; a refusal there exits 1.
   - `vault_add_write_security`.
   - `vault_add_write_user`. It runs last, and its password comes from the `init` generator, moved into `lib/common.sh` as `random_password`.
@@ -87,17 +87,19 @@ Each step leaves `sdlc verify` green. Tests land with the code they prove.
       - Darwin: `script -q /dev/null …`. Elsewhere: util-linux's `script -qec "$(printf '%q ' …)" /dev/null`.
       - `script`'s stdin must not hit EOF before the command ends. Feed it from a FIFO that the test holds open (`exec 9>fifo`) and closes only after `script` exits (`script … <fifo & wait $!; exec 9>&-`), so a slow runner can't truncate output.
       - While writing this step, run the case once on macOS and once under util-linux (in a container). If macOS's `script` rejects a FIFO stdin, run it with the test's inherited stdin instead. If neither works, the test fails with a clear message: no Python `pty` fallback without an ADR.
+      - Done (2026-12-06): macOS's `script` rejects a FIFO on stdin ("tcgetattr/ioctl: Operation not supported on socket"), so on Darwin it gets `/dev/null`, and still waits for the command. util-linux keeps the held-open FIFO. The whole suite passed under util-linux 2.41.5 and bash 5.2 in a throwaway `couchdb:3.5` container (`--network none`, repo mounted read-only); Fedora's base image has no `script`, and there the terminal cases failed as designed rather than skipping. The in-pty wrapper writes the exit code to a file, and the test picks its UTF-8 locale from `locale -a`.
       - The output has `\r` stripped.
       - If `script` is missing, or is a variant without these options (busybox), the test fails, naming the need for BSD or util-linux `script`.
     - "no secrets in argv or stderr", "not a terminal", "re-run", "repair", the AC6 "412 race", "errors" and "public URL".
-- [ ] 5. **Apply mode (0013 AC14).**
+- [x] 5. **Apply mode (0013 AC14).**
   - `--password-stdin`: refuse when `[ -t 0 ]`. Read with `IFS= read -r pw || [ -n "$pw" ]` (a final line with no newline still counts). In a function with `local LC_ALL=C`, refuse `${#pw} -lt 16` and `*[!\ -~]*`. Bash's `read` drops NUL bytes, so a password containing NUL would be taken truncated. The runbook says the host tool's secret must be printable ASCII, which a generated secret always is.
   - The variable is never exported, the script never sets `-x`, and the password reaches curl only as an escaped config line.
   - Add `vault_add_read_session`: it builds the member's line with `curl_auth_line` into a `local` variable and passes it to `couch_req` as `AUTH_LINE` for `GET /_session`. 200 means a match, 401 means it differs, and anything else is a failure.
   - Add `vault_add_write_password`: `PUT` the user document with its `_rev`, `name`, `type`, `roles: []` and `password`. A 409 exits 1.
   - Apply mode prints "user created" or "password updated" and never the password.
   - Cases: every AC14 item, including the terminal-on-stdin refusal run under `script(1)`.
-- [ ] 6. **`vault list` (0013 AC8).**
+- [x] 6. **`vault list` (0013 AC8).**
+  - Steps 2 to 6 landed as one commit: the step 2 test helpers only pass shellcheck once later cases use them, and the code was written in one pass. `vault_up` and the `--password-stdin` read arrived in step 2 rather than 3 and 5, since the name cases need a request to prove a name passed. Added beyond the Proof list: "apply session names no user" (a 200 from `/_session` whose `userCtx.name` isn't the vault is a failure, never a match: it's what an unapplied login returns) and AC9's "unreadable database body".
   - `vault_up`, then `GET /_all_dbs`. Split on `,` and keep only names that pass `vault_name_ok`, which drops `_users` and `_replicator`.
   - For each: `security_class` must be `ours`, the user must exist with `roles` `[]`, and `doc_count` comes from `GET /<db>`.
   - It prints a `vault<TAB>docs` header and rows, or `no vaults`.
@@ -149,7 +151,7 @@ Each step leaves `sdlc verify` green. Tests land with the code they prove.
 - AC7: `test/liquid-sync-vault.sh`, cases "dry run" and "dry run, not a terminal".
 - AC8: `test/liquid-sync-vault.sh`, cases "list" and "list empty".
 - AC9: `test/liquid-sync-vault.sh`, cases "errors" and "public URL".
-- AC14: `test/liquid-sync-vault.sh`, every "apply …" case, with the same `argv.log` and `env.log` grep for the supplied password. "apply extra fields" includes a key with a digit and a hyphen (`"foo-1"`).
+- AC14: `test/liquid-sync-vault.sh`, every "apply …" case (plus "apply session names no user"), with the same `argv.log` and `env.log` grep for the supplied password. "apply extra fields" includes a key with a digit and a hyphen (`"foo-1"`).
 - AC10: step 8's commands against `./liquid-sync init`'s local stack, with the statuses recorded in the PR. This departs from AC10's "in a terminal": the build has no terminal, so the vault is created with `--password-stdin`. The interactive terminal path is proved by AC3's stubbed `script(1)` case and, against a real CouchDB, by the owner's run in AC11.
 - AC11: step 9, the owner's ticked checklist from `docs/runbooks/add-device.md`, pasted in the PR.
 - AC13: `git diff main | grep -iE 'password|passphrase|ts\.net|sls-id-v'` shows only placeholders, variable names and the tests' fake values.
