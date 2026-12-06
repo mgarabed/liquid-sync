@@ -1,0 +1,136 @@
+---
+id: 0013
+title: Add liquid-sync vault add and list
+stage: plan
+from: spec.md
+---
+# Plan: Add liquid-sync vault add and list
+
+## Files that change
+- `lib/common.sh` (edit): adds the shared CouchDB and JSON helpers that `vault` needs:
+  - `couch_req`: any method, body and status, credentials on stdin
+  - `load_admin_env`: reads `couchdb.env`
+  - small field extractors for CouchDB's compact JSON
+  - `json_escape`
+  - `security_class`: sorts a `_security` object into ours, default or foreign
+- `liquid-sync` (edit): the `vault` dispatch, `cmd_vault`, `vault add` (interactive and apply modes), `vault list`, their help texts, and `vault` in the top-level usage. `cmd_init` switches to `load_admin_env`, with no change in behaviour.
+- `test/liquid-sync-vault.sh` (new): every stubbed case for 0013 AC1 to AC9 and AC14. A stub `curl` is generated in the test's temp dir, and `script(1)` provides the terminal cases.
+- `docs/runbooks/add-device.md` (new): joining a device by hand (0013 R12): the first device, later devices with the ID-key recovery code, and setting or rotating a password with `--password-stdin`. A rotated password means re-entering it on every device.
+- `docs/runbooks/local-sync-test.md` (edit): the setup's database and user curl steps become `./liquid-sync vault add livesync-test`. The confinement probes and the teardown stay.
+- `README.md` (edit): `vault add` and `vault list` move from "planned" to "available", with one line each on interactive and `--password-stdin` use.
+
+## Order of work
+Each step leaves `sdlc verify` green. Tests land with the code they prove.
+
+- [ ] 1. **Shared helpers in `lib/common.sh`, and `init` on them.**
+  - `couch_req METHOD URL PATH [EXTRA_CONFIG]`:
+    - prints the response body, then the HTTP status on its own last line (the `-w '\n%{http_code}'` pattern `check-couchdb-config` uses)
+    - writes `$COUCH_AUTH`, then `EXTRA_CONFIG` (for example a `data-binary = "…"` line and `header = "Content-Type: application/json"`), to curl on `--config -`
+    - returns non-zero only when curl itself fails, so callers `die "can't reach CouchDB"`
+  - `load_admin_env ROOT`: sets `ADMIN_USER` and `COUCH_AUTH` from `couchdb.env` through `env_value`. It fails like `init` does today on a missing file or empty values, and makes no request.
+  - Extractors, all on CouchDB's compact one-line JSON, printing nothing when the field is absent:
+    - `json_num FIELD` (`doc_count`)
+    - `json_str FIELD` (`_rev`)
+    - `json_list OBJ LIST` (for example `members` `names`) prints the list's raw inner text
+  - `json_escape` (backslash first, then `"`), used before `escape` for curl.
+  - `security_class VAULT BODY` prints `ours`, `default` or `foreign`:
+    - `ours`: exactly 0013 R3's lists, where a missing list counts as `[]`
+    - `default`: every `names` list is empty and every `roles` list is `[]` or `["_admin"]`. That covers both `{}` and CouchDB 3's `{"members":{"roles":["_admin"]},"admins":{"roles":["_admin"]}}`.
+    - anything else is `foreign`. That includes a body with a `\` or nested braces the extractor can't read: unparseable fails closed.
+  - Replace `cmd_init`'s inline credential block with `load_admin_env`. `test/liquid-sync-init.sh` must pass unchanged.
+- [ ] 2. **Dispatch, help and names (0013 AC1, AC2).**
+  - `main` gains `vault)`. `cmd_vault` handles `add`, `list`, `--help`, and no argument (usage, exit 0).
+  - Add `usage_vault`, `usage_vault_add` (documents `--dry-run`, `--password-stdin`, `COUCHDB_URL` and `LIQUID_SYNC_PUBLIC_URL`) and `usage_vault_list`.
+  - `vault_check_name`: R2's regex through bash `[[ =~ ]]` under `LC_ALL=C`, plus the reserved names and suffixes. It exits 2.
+  - The `COUCHDB_USER` comparison runs after `load_admin_env`, before any request.
+  - Write `test/liquid-sync-vault.sh`. It has `new_tree` like the init test, plus a fake `couchdb.env` (`COUCHDB_USER=admin`, a canary password). The stub `curl` script:
+    - reads its argv (`-X`, the URL) and all of stdin
+    - logs one line per call to `calls.log`: method, path, the user from the `user =` line, and whether a Content-Type header was present
+    - keeps the raw stdin in `stdin.log` and the decoded body in `bodies.log`
+    - answers from `$STUB_DIR`: files named after the method and path (with `@user` added for a non-admin login), each holding a status line and a body. Numbered variants (`.1`, `.2`) answer successive calls, so the 412 race can be scripted.
+    - falls back to `404 {"error":"not_found"}`
+    - answers 415 to a body sent without the JSON content type
+    - prints body, newline, status, as `-w '\n%{http_code}'` would
+  - Cases "help and dispatch" and "names".
+- [ ] 3. **`vault add` reads, decision and dry run (0013 AC6, AC7).**
+  - Steps 1 to 5 of the spec's Design, as separate functions:
+    - `vault_add_read_db`, `vault_add_read_security`, `vault_add_read_user`
+    - `vault_add_decide`, which sets `want_db`, `want_security`, `want_user` and `want_password` and refuses per 0013 R7 with exit 2
+    - `vault_add_report_dry_run`
+  - The user document's key check for 0013 R7's last bullet runs `grep -o '"[A-Za-z_]*":'` over the body against the allowed set. It's only needed when the password must change.
+  - `--dry-run` is accepted globally and after `add`.
+  - The writes don't exist yet. Until step 4, a non-dry-run call that reaches the write phase dies with "not implemented", and no test reaches it.
+  - Cases: every AC6 refusal (except the 412 race, which needs step 4), and AC7's dry-run cases, including "dry run, not a terminal" and its `vault add: would refuse` line.
+- [ ] 4. **Interactive writes (0013 AC3, AC4, AC5, AC9).**
+  - `vault_add_write_db`: on 412, re-read and re-run `vault_add_decide`; a refusal there exits 1.
+  - `vault_add_write_security`.
+  - `vault_add_write_user`. It runs last, and its password comes from the `init` generator, moved into `lib/common.sh` as `random_password`.
+  - The terminal check (`[ -t 1 ]`) comes just before the first write, only when a user will be created.
+  - The join details use `LIQUID_SYNC_PUBLIC_URL`, else `COUCHDB_URL`. They're printed straight after the user PUT succeeds.
+  - Then R15's final line.
+  - Cases:
+    - "fresh add" under `script(1)`. A helper `in_tty CMD…` uses `script -q /dev/null CMD…` on Darwin and `script -qec "$(printf '%q ' CMD…)" /dev/null` elsewhere, and strips `\r`. If `script` is missing, the test fails, naming it.
+    - "no secrets in argv or stderr", "not a terminal", "re-run", "repair", the AC6 "412 race", "errors" and "public URL".
+- [ ] 5. **Apply mode (0013 AC14).**
+  - `--password-stdin`: refuse when `[ -t 0 ]`. Read with `IFS= read -r pw || [ -n "$pw" ]` (a final line with no newline still counts). Under `LC_ALL=C`, refuse `${#pw} -lt 16` and `*[!\ -~]*`.
+  - The variable is never exported, the script never sets `-x`, and the password reaches curl only as an escaped config line.
+  - Add `vault_add_read_session`: `GET /_session` with `user = "<vault>:<pw>"` in the stdin config instead of the admin's. 200 means a match, 401 means it differs, and anything else is a failure.
+  - Add `vault_add_write_password`: `PUT` the user document with its `_rev`, `name`, `type`, `roles: []` and `password`. A 409 exits 1.
+  - Apply mode prints "user created" or "password updated" and never the password.
+  - Cases: every AC14 item, including the terminal-on-stdin refusal run under `script(1)`.
+- [ ] 6. **`vault list` (0013 AC8).**
+  - `GET /_all_dbs`. Split on `,` and keep only names that pass `vault_check_name`'s regex, which drops `_users` and `_replicator`.
+  - For each: `security_class` must be `ours`, the user must exist with `roles` `[]`, and `doc_count` comes from `GET /<db>`.
+  - It prints a `vault<TAB>docs` header and rows, or `no vaults`.
+  - Cases "list" (including `ghost` and `notes-archive`) and "list empty".
+- [ ] 7. **Docs.**
+  - Write `docs/runbooks/add-device.md`, built from `local-sync-test.md`'s Mac checklist and iPhone section, changed to 0013's flow:
+    - the first device uses the member login, with fixture notes only, and never Overwrite, Rebuild or Check server requirements
+    - later devices start from a new empty vault, fetch, and import the ID-key recovery code
+    - passwords: `--password-stdin` sets or rotates one, and a rotation means re-entering it on every device
+    - the warning: run interactive `vault add` in your own terminal, never through an agent
+  - Edit `local-sync-test.md`'s setup to use `vault add`.
+  - Update README's CLI block.
+  - Check: placeholders only (`<tailnet>`, `<password>`), no machine names.
+- [ ] 8. **Local-stack check (0013 AC10).**
+  - Run `./liquid-sync init`.
+  - Generate a throwaway password into a shell variable, never printed, and run `printf '%s\n' "$pw" | ./liquid-sync vault add sync-check --password-stdin`. The build runs without a terminal, so apply mode is the way in. Interactive mode's terminal output is covered by AC3 and by the owner's `vault add` in step 9.
+  - Run AC10's probes as the member with credentials on stdin, then a second `vault add` (`unchanged`), `vault list`, and `vault add sync-check --dry-run`.
+  - Record the statuses in the PR. Confirm the default `_security` shape that step 1's `security_class` assumes, and fix the classifier and its test if CouchDB 3.5 differs.
+  - Tear down with the admin curl steps, getting the admin credentials through `podman exec` and the container's `$COUCHDB_*` if the secrets hook blocks `couchdb.env`.
+- [ ] 9. **Owner's gate (0013 AC11). Pause here.**
+  - The owner runs `./liquid-sync vault add <fixture vault>` in their own terminal, against the local stack or the production Pi, then follows `docs/runbooks/add-device.md` with a fixture copy that has notes.
+  - The owner ticks every onboarding step pass or fail, as the member.
+  - If any admin-only prompt appears, stop. The spec's fallback reopens 0013 and isn't built here.
+  - The owner pastes the ticked checklist into the PR, with no secrets.
+- [ ] 10. **Finish.** Run `sdlc verify` (must end `verify: PASS`) and AC13's grep over `git diff main`, and record both in the PR.
+
+## Risks
+- **The riskiest step is 9, the owner's gate.** The spec's whole member-only design rests on LiveSync's onboarding letting a first device with notes join an empty database without an admin-only prompt. The source shows the writes work, but not the UI. It's the last step on purpose: everything before it is useful whatever it shows, and a failure reopens the spec instead of becoming a quiet workaround.
+- **Parsing JSON in bash.** CouchDB's responses are compact and their shapes are known. The extractors only read fields from our own vault, user and `_security` documents, and every unreadable shape classifies as `foreign` or fails, never as `ours`. The stub tests feed CouchDB's real response shapes, and step 8 checks them against a live CouchDB 3.5. Rejected: jq or Python, which CLAUDE.md's boring-tech rule would need an ADR for, and the Pi doesn't guarantee.
+- **The default `_security` shape.** CouchDB 3 may return `{}` or the `_admin`-roles form for a new database. Treating `["_admin"]` roles as "default" matters: otherwise every fresh database would look foreign, and the R6 repair would never fire. Step 1 covers both shapes, and step 8 confirms which one 3.5 returns.
+- **`script(1)` portability.** The BSD (macOS) and util-linux syntaxes differ, so the helper switches on `uname`. A pty adds `\r`, which the test strips. If `script` is missing, the test fails rather than skips.
+- **Two users of stdin.** In apply mode the script reads stdin itself, and curl reads its own config from stdin. Each `couch_req` pipes a fresh `printf` into curl, so curl never sees the script's stdin. The password is read once, before any request.
+- **Changing `lib/common.sh` touches `init` and `check-couchdb-config`.** The helpers are additions. `couch_get` stays as it is, so `check-couchdb-config` is untouched. `cmd_init`'s switch to `load_admin_env` is the only refactor, and `test/liquid-sync-init.sh` guards it.
+- **Auth cache after a password update.** CouchDB may accept the old password briefly. The spec makes the check point-in-time, so nothing re-verifies after writing.
+- **History.** `liquid-sync` and `lib/common.sh` were last shaped by 0012, whose patterns this follows: credentials on stdin, a stub binary in a temp dir, `ok`/`FAIL` cases. The runbook carries 0003's and 0005's flows.
+- **Overlaps.** `sdlc dep 0013 --check` found none on 2026-12-06. 0021 has no plan yet, but it will extend `vault add` and depends on this item. When 0021 is planned, `sdlc dep 0021 --on 0013` records that order.
+- **Rejected:**
+  - a separate `scripts/vault` file: the CLI is one entry point by design (the project plan's component 3)
+  - storing the password: the owner decided against it
+  - a `vault remove`: it's out of scope
+
+## Proof
+- AC1, AC2: `test/liquid-sync-vault.sh`, cases "help and dispatch" and "names".
+- AC3: `test/liquid-sync-vault.sh`, case "fresh add" (under `script(1)`).
+- AC4: `test/liquid-sync-vault.sh`, cases "no secrets in argv or stderr" and "not a terminal".
+- AC5: `test/liquid-sync-vault.sh`, cases "re-run" and "repair".
+- AC6: `test/liquid-sync-vault.sh`, cases "foreign member", "role grant", "vault as db admin", "not ours", "user with role" and "412 race".
+- AC7: `test/liquid-sync-vault.sh`, cases "dry run" and "dry run, not a terminal".
+- AC8: `test/liquid-sync-vault.sh`, cases "list" and "list empty".
+- AC9: `test/liquid-sync-vault.sh`, cases "errors" and "public URL".
+- AC14: `test/liquid-sync-vault.sh`, every "apply …" case.
+- AC10: step 8's commands against `./liquid-sync init`'s local stack, with the statuses recorded in the PR. The vault is created with `--password-stdin`, because the build has no terminal. The owner's interactive run in AC11 covers the terminal path end to end.
+- AC11: step 9, the owner's ticked checklist from `docs/runbooks/add-device.md`, pasted in the PR.
+- AC13: `git diff main | grep -iE 'password|passphrase|ts\.net|sls-id-v'` shows only placeholders, variable names and the tests' fake values.
+- AC12: `sdlc verify` ends with `verify: PASS`.
