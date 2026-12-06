@@ -8,6 +8,8 @@ on a device. Until `setup-uri` exists, joining is by hand.
 with a backup and a check that nothing was lost, is `migrate in`'s job, and
 that isn't built yet.
 
+Run the shell steps in **bash**: zsh's `read -p` does something else.
+
 ## What `vault add` makes
 
 For a vault called `<vault>`:
@@ -77,32 +79,46 @@ one for a test). Never paste it anywhere else.
    repo that doesn't exist yet).
 2. Open `<dir>` as a vault in Obsidian, and install and enable **Self-hosted
    LiveSync**.
-3. Open onboarding from the **Welcome to Self-hosted LiveSync** notice.
+3. Before joining, note the vault's document count: `./liquid-sync vault
+   list` (0 for a new vault).
+4. Open onboarding from the **Welcome to Self-hosted LiveSync** notice.
    - Choose **I am setting this up for the first time**, and confirm.
    - On **Connection Method**, choose **Configure a remote manually**, then
      **Proceed with manual configuration**.
-4. On **End-to-End Encryption**, turn it on with the `<passphrase>`. Turn
+   - [ ] Passed as the vault's user, with no admin-only prompt.
+5. On **End-to-End Encryption**, turn it on with the `<passphrase>`. Turn
    **Obfuscate Properties** on. Note both choices: later devices need the
    same.
-5. On **Choose a synchronisation remote**, choose **CouchDB**, then
+   - [ ] Passed.
+6. On **Choose a synchronisation remote**, choose **CouchDB**, then
    **Continue to CouchDB setup**, and enter what `vault add` printed:
    - URL: the server URL
    - username and password: the vault's user (never the admin)
    - database: `<vault>`
-6. **Don't run Check server requirements.** It reads the server config,
+   - [ ] Accepted the vault's user.
+7. **Don't run Check server requirements.** It reads the server config,
    which only an admin can, so as the vault's user it always stops with
    "Access forbidden". That says nothing about the login.
-7. Choose the option that creates or connects to the database and continues.
+   - [ ] Not run, and onboarding went on without it.
+8. Choose the option that creates or connects to the database and continues.
    **Never** choose **Overwrite Server**, **Rebuild** or **Initialise
    Server**: they delete the database and create it again, which needs the
    admin. If **No Synchronisation Settings Found** appears, choose **Use this
    device's settings**.
-8. Let the first sync finish. Run **Self-hosted LiveSync: Sync now** from the
+   - [ ] "Create or connect to database" (or whatever this step is called)
+     succeeded as the vault's user.
+   - [ ] Nothing offered only Overwrite Server, Rebuild or Initialise as the
+     way on.
+9. Let the first sync finish. Run **Self-hosted LiveSync: Sync now** from the
    command palette if it stays paused, and set **Sync Mode** to `LiveSync`.
+   - [ ] The first sync completed without errors, and `./liquid-sync vault
+     list` shows a higher document count: the fixture notes uploaded.
+10. Create a new note, let it sync, and run `./liquid-sync vault list` again.
+    - [ ] The count went up: the new note reached the database.
 
-If any step asks for something only an admin can do, stop and don't work
-around it with the admin login: note the step. (In 0013 that would reopen the
-design.)
+Tick every box pass or fail. If any step asks for something only an admin can
+do, stop and don't work around it with the admin login: note the step. (In
+0013 that would reopen the design.)
 
 If a device's Overwrite Server ever does run, the vault's user loses access
 (the new database has admin-only `_security`). Run `./liquid-sync vault add
@@ -149,9 +165,11 @@ nothing on it can be lost and it can't overwrite the server.
 
 ## Check
 
-- [ ] The first device's notes appear on the later device.
-- [ ] An edit on each device appears on the other.
-- [ ] `./liquid-sync vault list` shows `<vault>` with a document count above 0.
+- [ ] The admin login was never entered on a device.
+- [ ] The first device's notes, and the note created afterwards, appear on
+  the later device (after its ID key is imported).
+- [ ] An edit on the later device appears on the first.
+- [ ] An edit on the first device appears on the later one.
 - [ ] `scripts/check-couchdb-config` still passes, so nothing wrote to the
   server config.
 

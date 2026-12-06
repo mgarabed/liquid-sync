@@ -135,7 +135,7 @@ db_info() {
   printf '{"instance_start_time":"1796571364","db_name":"%s","purge_seq":"0-g1AAAABP","update_seq":"0-g1AAAACL","sizes":{"file":16692,"external":0,"active":0},"props":{},"doc_del_count":7,"doc_count":%s,"disk_format_version":8,"compact_running":false,"cluster":{"q":2,"n":1,"w":1,"r":1}}' "$1" "$2"
 }
 user_doc() {
-  printf '{"_id":"org.couchdb.user:%s","_rev":"1-4f1113443c94a051c04a2d8ea046be45","password_scheme":"pbkdf2","pbkdf2_prf":"sha256","salt":"b5715414bc55297ad1fcceb1dea69d40","iterations":600000,"derived_key":"e369b9b58bf258e75f6377a7834cefa5d5249af45480feacc51382f2ed53a746",%s"name":"%s","roles":%s,"type":"user"}' "$1" "${3:-}" "$1" "$2"
+  printf '{"_id":"org.couchdb.user:%s","_rev":"1-4f1113443c94a051c04a2d8ea046be45","password_scheme":"pbkdf2","pbkdf2_prf":"sha256","salt":"fakesalt0000000000000000000000ff","iterations":600000,"derived_key":"fakederivedkey00000000000000000000000000000000000000000000000000",%s"name":"%s","roles":%s,"type":"user"}' "$1" "${3:-}" "$1" "$2"
 }
 
 # Stub states for vault V. Each sets the GETs for one part.
@@ -154,12 +154,17 @@ complete() { db_present "$1" 3; sec_is "$1" "$(sec_ours "$1")"; user_present "$1
 # Run liquid-sync in $T with stdin from $STDIN (default /dev/null, which
 # isn't a terminal). Sets rc; output lands in $T/out and $T/err. Nothing
 # secret is ever in this environment, so env.log can be grepped for leaks.
+# DECOYS=1 exports, with harmless values, every name liquid-sync ever holds
+# a password in, to prove an inherited export can't carry one to curl.
+DECOY_ENV="pw=decoy pass=decoy doc=decoy auth=decoy extra=decoy s=decoy resp=decoy COUCH_AUTH=decoy ADMIN_USER=decoy"
 rc=0
+# shellcheck disable=SC2086 # DECOY_ENV splits into words on purpose
 run() {
   set +e
   env -u COUCHDB_USER -u COUCHDB_PASSWORD -u LIQUID_SYNC_PUBLIC_URL \
     PATH="$tmp/bin:$PATH" STUB_DIR="$T/stub" LOG_DIR="$T" BASE="$BASE" \
     COUCHDB_URL="$BASE" ${PUBLIC_URL:+LIQUID_SYNC_PUBLIC_URL="$PUBLIC_URL"} \
+    ${DECOYS:+$DECOY_ENV} \
     "$T/liquid-sync" "$@" <"${STDIN:-/dev/null}" >"$T/out" 2>"$T/err"
   rc=$?
   set -e
@@ -174,6 +179,7 @@ case "$(uname)" in
   Darwin) command -v script >/dev/null && tty_kind=bsd ;;
   *) script --version 2>/dev/null | grep -q util-linux && tty_kind=util-linux ;;
 esac
+# shellcheck disable=SC2086 # DECOY_ENV splits into words on purpose
 in_tty() {
   # shellcheck disable=SC2016 # expanded by the inner bash
   local wrapper='"$@" 2>"$TTY_ERR"; echo "$?" >"$TTY_RC"'
@@ -189,7 +195,7 @@ in_tty() {
     env -u COUCHDB_USER -u COUCHDB_PASSWORD -u LIQUID_SYNC_PUBLIC_URL \
       PATH="$tmp/bin:$PATH" STUB_DIR="$T/stub" LOG_DIR="$T" BASE="$BASE" \
       COUCHDB_URL="$BASE" ${PUBLIC_URL:+LIQUID_SYNC_PUBLIC_URL="$PUBLIC_URL"} \
-      TTY_ERR="$T/err" TTY_RC="$T/rc" \
+      TTY_ERR="$T/err" TTY_RC="$T/rc" ${DECOYS:+$DECOY_ENV} \
       script -q /dev/null bash -c "$wrapper" _ "$T/liquid-sync" "$@" \
       </dev/null >"$T/out.raw"
   else
@@ -199,7 +205,7 @@ in_tty() {
     env -u COUCHDB_USER -u COUCHDB_PASSWORD -u LIQUID_SYNC_PUBLIC_URL \
       PATH="$tmp/bin:$PATH" STUB_DIR="$T/stub" LOG_DIR="$T" BASE="$BASE" \
       COUCHDB_URL="$BASE" ${PUBLIC_URL:+LIQUID_SYNC_PUBLIC_URL="$PUBLIC_URL"} \
-      TTY_ERR="$T/err" TTY_RC="$T/rc" \
+      TTY_ERR="$T/err" TTY_RC="$T/rc" ${DECOYS:+$DECOY_ENV} \
       script -qec "$(printf '%q ' bash -c "$wrapper" _ "$T/liquid-sync" "$@")" /dev/null \
       <"$T/fifo" >"$T/out.raw" &
     local pid=$!
@@ -340,7 +346,7 @@ else
   ok "AC5 re-run"
 fi
 
-# 0013 AC5: the R6 repair after a client's Overwrite Server.
+# 0013 AC5: the 0013 R6 repair after a client's Overwrite Server.
 new_tree
 db_present notes 3; sec_is notes "$SEC_DEFAULT"; user_present notes
 answer PUT /notes/_security 200 '{"ok":true}'
@@ -647,6 +653,34 @@ if [ "$rc" -eq 0 ] && [ -z "$(puts)" ] && grep -q 'would update password' "$T/ou
   ok "AC14 apply dry run"
 else
   fail "AC14 apply dry run" "rc=$rc, output: $(cat "$T/out")"
+fi
+
+# 0013 R5: names the caller exported can't carry a password to curl.
+decoy_ok=1
+new_tree; puts_ok notes
+DECOYS=1 in_tty vault add notes
+gen="$(sed -n 's/^  Password:   \([A-Za-z0-9]*\)$/\1/p' "$T/out")"
+if [ "$rc" -ne 0 ] || [ -z "$gen" ] || grep -qF -- "$gen" "$T/env.log" || grep -qF -- "$ADMIN_PW" "$T/env.log"; then
+  fail "R5 exported names" "interactive: rc=$rc, or a password in curl's environment"; decoy_ok=0
+fi
+new_tree; complete notes; answer GET /_session 401 "$SESSION_NO" "" notes
+answer PUT "$USER_PUT" 201 '{"ok":true}'
+DECOYS=1 apply_run "$APW"
+if [ "$rc" -ne 0 ] || grep -qF -- "$APW" "$T/env.log" || grep -qF -- "$ADMIN_PW" "$T/env.log"; then
+  fail "R5 exported names" "apply: rc=$rc, or a password in curl's environment"; decoy_ok=0
+fi
+[ "$decoy_ok" -eq 0 ] || ok "R5 exported names"
+
+# A dry run reports a refusal found by the reads, as a real run's refusal,
+# and exits 0 with 0013 R15's "would refuse" line; it writes nothing.
+new_tree; db_present notes 3; user_present notes
+sec_is notes '{"admins":{"names":[],"roles":[]},"members":{"names":["alice"],"roles":[]}}'
+run vault add notes --dry-run
+if [ "$rc" -eq 0 ] && [ -z "$(puts)" ] && grep -q '^vault add: would refuse: .*grants others' "$T/out" \
+  && [ "$(last_line)" = "vault add: would refuse" ]; then
+  ok "AC7 dry run, refusal"
+else
+  fail "AC7 dry run, refusal" "rc=$rc, output: $(cat "$T/out")"
 fi
 
 exit "$failed"

@@ -7,6 +7,12 @@ PROG=liquid-sync
 # shellcheck source=lib/common.sh
 source "$root/lib/common.sh"
 
+# A name the caller exported stays exported when this script assigns it, even
+# as a function's local, and curl would then inherit its value. These names
+# hold a password at some point, so they start unset and unexported. The
+# password must never reach a child's environment (0013 R5).
+unset -v pw pass doc auth extra s resp COUCH_AUTH ADMIN_USER
+
 usage() {
   cat <<'EOF'
 Usage: ./liquid-sync [--dry-run] <command> [options]
@@ -346,7 +352,7 @@ changed=0
 refuse_code=2
 
 # Refuse per 0013 R7. In a dry run, before any write, it reports what a real
-# run would do instead, and ends with R15's "would refuse" line.
+# run would do instead, and ends with 0013 R15's "would refuse" line.
 vault_refuse() {
   if [ "$dry_run" -eq 1 ] && [ "$refuse_code" -eq 2 ]; then
     info "vault add: would refuse: $*"

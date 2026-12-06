@@ -55,10 +55,10 @@ each part as in place.
 printf '%s\n' "$TEST_PASS" | ./liquid-sync vault add livesync-test --password-stdin
 ```
 
-Against a host over HTTPS, run it from a checkout on the host, so it reads
-the host's own `couchdb.env` and talks to `http://127.0.0.1:5984` there. Pipe
-`TEST_PASS` to it the same way (over `ssh <host>` is fine: stdin isn't
-logged).
+`vault add` reads `couchdb.env` from its own checkout. A host installed by hand
+keeps its `couchdb.env` beside the quadlets and has no checkout, so against a
+host over HTTPS, use the host tool's `vault add` once it runs one; until
+then this runbook's HTTPS path isn't covered by `vault add`.
 
 ### Check the user is confined to its database
 
