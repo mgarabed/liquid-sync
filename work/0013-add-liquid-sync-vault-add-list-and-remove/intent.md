@@ -29,7 +29,7 @@ Phase 2: creating a vault on the server is still the hand-run curl steps in `doc
 - With `--password-stdin`, `vault add` takes the password from the host tool's secret store instead, prints none, and converges the user to it, so an unattended apply can create and maintain vaults (decided 2026-12-06).
 - Run again on an existing vault, `vault add` reports each step as already in place and changes nothing. In particular it doesn't reset the password. `--dry-run` shows what it would do.
 - `./liquid-sync vault list` shows the vaults: the databases that have a liquid-sync member user, with document counts. No secrets.
-- A device joins by hand with those details plus its own E2EE passphrase, and syncs both ways with a device that's already joined. The joining steps go in a runbook.
+- A device joins by hand with those details plus the passphrase and ID recovery code `vault add` printed (changed 2026-12-06), and syncs both ways with a device that's already joined. The joining steps go in a runbook.
 - The code is shaped so 0021 can add the archive mirror, the replicator and archiver users, and the CLI's `settings.json` to `vault add` without a rewrite.
 
 ## Affected users and systems
@@ -52,10 +52,11 @@ Phase 2: creating a vault on the server is still the hand-run curl steps in `doc
 - Installing the stack on the Pi (the host tool).
 
 ## Open questions
-- [ ] What exactly does LiveSync write when it initialises a database (version document, `_local` milestone, design documents)? Can `vault add` write it with curl at the pinned LiveSync commit, or does it need the pinned LiveSync CLI? A short spike in the spec answers this.
-- [ ] When the first device turns E2EE on, does LiveSync need to write anything a member user can't? 0003's member test ran on a database the admin had already initialised.
-- [ ] What's the server URL that `vault add` prints: the stable Tailscale name on a host and `http://127.0.0.1:5984` locally? Where does it get that name?
-- [ ] Does `vault list` need a marker on each database to tell liquid-sync vaults apart from others, such as `<vault>-archive` mirrors once 0021 lands?
+Answered in spec.md's Open questions.
+- [x] What exactly does LiveSync write when it initialises a database (version document, `_local` milestone, design documents)? Can `vault add` write it with curl at the pinned LiveSync commit, or does it need the pinned LiveSync CLI? A short spike in the spec answers this.
+- [x] When the first device turns E2EE on, does LiveSync need to write anything a member user can't? 0003's member test ran on a database the admin had already initialised.
+- [x] What's the server URL that `vault add` prints: the stable Tailscale name on a host and `http://127.0.0.1:5984` locally? Where does it get that name?
+- [x] Does `vault list` need a marker on each database to tell liquid-sync vaults apart from others, such as `<vault>-archive` mirrors once 0021 lands?
 
 ## Tier
 full — creates CouchDB users and per-database access, plus a spike of LiveSync's initialisation, so the spec gets its own review before planning.
