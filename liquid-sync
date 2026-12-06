@@ -295,6 +295,8 @@ req_as() {
     || die "$ctx: can't reach CouchDB at $url ($2 $3)"
   status="${resp##*$'\n'}"
   body="${resp%$'\n'*}"
+  # CouchDB ends each body with a newline; the shape checks anchor on }.
+  body="${body%$'\n'}"
   case "$status" in
     [0-9][0-9][0-9]) ;;
     *) die "$ctx: no HTTP status from CouchDB for $2 $3" ;;
@@ -595,18 +597,16 @@ cmd_vault_add() {
 
   # 7-9. The writes. The user comes last, so in interactive mode the
   # password is printed straight after the one write that makes it real.
-  [ "$want_db" -eq 0 ] || vault_add_write_db
-  [ "$want_security" -eq 0 ] || vault_add_write_security
+  if [ "$want_db" -eq 1 ]; then vault_add_write_db
+  else info "vault add: database $vault: in place"; fi
+  if [ "$want_security" -eq 1 ]; then vault_add_write_security
+  else info "vault add: $vault/_security: in place"; fi
   if [ "$want_user" -eq 1 ]; then
     vault_add_write_user
   elif [ "$want_password" -eq 1 ]; then
     vault_add_write_password
-  fi
-
-  # 10.
-  [ "$want_db" -eq 1 ] || info "vault add: database $vault: in place"
-  [ "$want_security" -eq 1 ] || info "vault add: $vault/_security: in place"
-  if [ "$want_user" -eq 0 ] && [ "$want_password" -eq 0 ]; then
+  else
+    # 10.
     info "vault add: user $vault: in place, password unchanged (to join a device, see docs/runbooks/add-device.md)"
   fi
   if [ "$changed" -eq 1 ]; then info "vault add: changed"; else info "vault add: unchanged"; fi

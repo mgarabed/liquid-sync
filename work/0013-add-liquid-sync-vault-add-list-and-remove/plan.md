@@ -113,12 +113,14 @@ Each step leaves `sdlc verify` green. Tests land with the code they prove.
   - Edit `local-sync-test.md`'s setup to use `vault add`.
   - Update README's CLI block.
   - Check: placeholders only (`<tailnet>`, `<password>`), no machine names.
-- [ ] 8. **Local-stack check (0013 AC10).**
+- [x] 8. **Local-stack check (0013 AC10).**
   - Follow **Local-stack safety** above. Its `trap` covers both throwaway vaults.
   - Generate a throwaway password into a shell variable, never printed, and run `printf '%s\n' "$pw" | ./liquid-sync vault add sync-check --password-stdin`. The build runs without a terminal, so apply mode is the way in. Interactive mode's terminal output is covered by AC3 and by the owner's `vault add` in step 9.
   - Create a second throwaway vault, `sync-check-2`, the same way, for the "another database" probe (403). Run AC10's probes as the member with credentials on stdin, then a second `vault add` (`unchanged`), `vault list`, and `vault add sync-check --dry-run`.
   - Record the statuses in the PR. Confirm the default `_security` shape that step 1's `security_class` assumes, and fix the classifier and its test if CouchDB 3.5 differs.
   - Tear down both vaults (databases and users) with the admin curl steps.
+  - Done (2026-12-06, local stack from this worktree, `couchdb:3.5`; `sync-check`'s password held `"`, `\`, and a leading and a trailing space). As the member of `sync-check`: `GET /sync-check` 200, `PUT /sync-check/probe` 201, `PUT /sync-check/_design/x` 403, `GET /_all_dbs` 401, `GET /_node/_local/_config` 401, `GET /sync-check-2` 403, `DELETE /sync-check` 401, `GET /_session` 200 (401 with a wrong password). A second apply-mode `vault add` reported every part in place and `vault add: unchanged`, and so did interactive mode with no terminal and `--dry-run`. `vault list` showed both vaults with their counts (1 and 0). Beyond AC10: with `sync-check-2`'s `_security` reset to CouchDB's default, the member got 403, and `vault add` restored it (one write, then 200); a new password through `--password-stdin` said "password updated" and logged in; a `_security` naming `alice` was refused with exit 2. `scripts/check-couchdb-config` still matched all 10 settings, and the teardown left only `_replicator` and `_users`. The default `_security` matched step 1.
+  - This found a bug the stub had hidden: CouchDB ends every body with a newline, so the anchored shape checks saw `}\n` and a re-run refused its own vault as foreign. `req_as` now strips that newline, and the stub now ends its bodies with one, as CouchDB does. The "in place" lines now print in step order rather than after the writes.
 - [ ] 9. **Owner's gate (0013 AC11). Pause here.**
   - The owner runs `./liquid-sync vault add <fixture vault>` in their own terminal, against the local stack or the production Pi, then follows `docs/runbooks/add-device.md` with a fixture copy that has notes.
   - The owner ticks every onboarding step pass or fail, as the member.

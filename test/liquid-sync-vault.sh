@@ -92,7 +92,8 @@ if [ -e "$answer" ]; then
 else
   status=404 resp='{"error":"not_found","reason":"missing"}'
 fi
-printf '%s\n%s' "$resp" "$status"
+# CouchDB ends each body with a newline, then curl's -w adds \n<status>.
+printf '%s\n\n%s' "$resp" "$status"
 EOF
 chmod +x "$tmp/bin/curl"
 
