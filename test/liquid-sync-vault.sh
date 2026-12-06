@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Tests for `./liquid-sync vault add` and `vault list` (0013 AC1-AC9, AC14).
+# A stub podman stands in for the LiveSync CLI containers: it proves the
+# order, argv, environment, modes and cleanup, not LiveSync's behaviour.
 # Each case runs a fresh copy of the scripts in a temp dir, with a fake
 # couchdb.env (fake credentials only) and a stub curl first on PATH. The stub
 # answers from per-case files that mimic CouchDB 3.5's real responses, and
@@ -97,6 +99,52 @@ printf '%s\n\n%s' "$resp" "$status"
 EOF
 chmod +x "$tmp/bin/curl"
 
+# The stub podman. It logs argv, environment and (for run -i) stdin, and adds
+# a "PODMAN settings" or "PODMAN setup" line to calls.log so the order with
+# curl's calls shows. The settings run writes a fake settings.json; the setup
+# run makes the stub curl answer 200 for both of LiveSync's _local documents.
+# Files in $STUB_DIR switch it: podman-settings-fail, podman-setup-fail,
+# podman-setup-partial (milestone stays 404), podman-setup-sleep (seconds).
+cat >"$tmp/bin/podman" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >>"$LOG_DIR/podman-argv.log"
+env >>"$LOG_DIR/podman-env.log"
+mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+case "${1:-}" in
+  inspect) echo "liquid-sync_test "; exit 0 ;;
+  image|pull|unshare) exit 0 ;;
+  run) ;;
+  *) exit 1 ;;
+esac
+src="" interactive=0 kind=setup prev=""
+for a in "$@"; do
+  case "$a" in
+    -i) interactive=1 ;;
+    *:/data:Z) [ "$prev" != -v ] || src="${a%:/data:Z}" ;;
+    --entrypoint) kind=settings ;;
+  esac
+  prev="$a"
+done
+[ "$interactive" -eq 0 ] || cat >>"$LOG_DIR/podman-stdin.log"
+printf 'PODMAN %s\n' "$kind" >>"$LOG_DIR/calls.log"
+[ -n "$src" ] && printf '%s dir %s\n' "$kind" "$(mode_of "$src")" >>"$LOG_DIR/podman-modes.log"
+if [ "$kind" = settings ]; then
+  [ ! -e "$STUB_DIR/podman-settings-fail" ] || exit 1
+  printf '{"fake":true}\n' >"$src/settings.json"
+  chmod 600 "$src/settings.json"
+  exit 0
+fi
+: >"$LOG_DIR/setup-started"
+if [ -e "$STUB_DIR/podman-setup-sleep" ]; then sleep "$(cat "$STUB_DIR/podman-setup-sleep")"; fi
+[ ! -e "$STUB_DIR/podman-setup-fail" ] || exit 3
+# The answer files are named as the stub curl names them.
+answer_200() { printf '200\n{"_id":"%s"}\n' "${1#/notes/}" >"$STUB_DIR/GET${1//\//\~}"; }
+[ -e "$STUB_DIR/podman-setup-partial" ] || answer_200 /notes/_local/obsydian_livesync_milestone
+answer_200 /notes/_local/obsidian_livesync_sync_parameters
+EOF
+chmod +x "$tmp/bin/podman"
+
 # A UTF-8 locale for the cases that check the C-locale guards: the first one
 # this machine has (macOS has en_US.UTF-8, most Linux images C.UTF-8).
 UTF8=C
@@ -111,7 +159,7 @@ T=""
 new_tree() {
   n=$((n + 1))
   T="$tmp/t$n"
-  mkdir -p "$T/lib" "$T/stub"
+  mkdir -p "$T/lib" "$T/stub" "$T/tmpd"
   cp "$here/liquid-sync" "$T/"
   cp "$here/lib/common.sh" "$T/lib/"
   printf '%s\n' 'COUCHDB_USER=admin' "COUCHDB_PASSWORD=$ADMIN_PW" >"$T/couchdb.env"
@@ -148,21 +196,27 @@ puts_ok() {
   answer PUT "/$1/_security" 200 '{"ok":true}'
   answer PUT "/_users/org.couchdb.user:$1" 201 "{\"ok\":true,\"id\":\"org.couchdb.user:$1\",\"rev\":\"1-de3d\"}"
 }
+# LiveSync's setup in vault V: both _local documents.
+ls_done() {
+  answer GET "/$1/_local/obsydian_livesync_milestone" 200 '{"_id":"_local/obsydian_livesync_milestone","_rev":"0-1"}'
+  answer GET "/$1/_local/obsidian_livesync_sync_parameters" 200 '{"_id":"_local/obsidian_livesync_sync_parameters","_rev":"0-2"}'
+}
 # A complete, matching vault V.
-complete() { db_present "$1" 3; sec_is "$1" "$(sec_ours "$1")"; user_present "$1"; }
+complete() { db_present "$1" 3; sec_is "$1" "$(sec_ours "$1")"; user_present "$1"; ls_done "$1"; }
 
 # Run liquid-sync in $T with stdin from $STDIN (default /dev/null, which
 # isn't a terminal). Sets rc; output lands in $T/out and $T/err. Nothing
 # secret is ever in this environment, so env.log can be grepped for leaks.
 # DECOYS=1 exports, with harmless values, every name liquid-sync ever holds
 # a password in, to prove an inherited export can't carry one to curl.
-DECOY_ENV="pw=decoy pass=decoy doc=decoy auth=decoy extra=decoy s=decoy resp=decoy COUCH_AUTH=decoy ADMIN_USER=decoy"
+DECOY_ENV="pw=decoy pass=decoy doc=decoy auth=decoy extra=decoy s=decoy resp=decoy phrase=decoy json=decoy COUCH_AUTH=decoy ADMIN_USER=decoy"
 rc=0
 # shellcheck disable=SC2086 # DECOY_ENV splits into words on purpose
 run() {
   set +e
-  env -u COUCHDB_USER -u COUCHDB_PASSWORD -u LIQUID_SYNC_PUBLIC_URL \
+  env -u COUCHDB_USER -u COUCHDB_PASSWORD -u LIQUID_SYNC_PUBLIC_URL -u XDG_RUNTIME_DIR \
     PATH="$tmp/bin:$PATH" STUB_DIR="$T/stub" LOG_DIR="$T" BASE="$BASE" \
+    PODMAN="${PODMAN_STUB:-$tmp/bin/podman}" TMPDIR="$T/tmpd" \
     COUCHDB_URL="$BASE" ${PUBLIC_URL:+LIQUID_SYNC_PUBLIC_URL="$PUBLIC_URL"} \
     ${DECOYS:+$DECOY_ENV} \
     "$T/liquid-sync" "$@" <"${STDIN:-/dev/null}" >"$T/out" 2>"$T/err"
@@ -192,8 +246,9 @@ in_tty() {
   if [ "$tty_kind" = bsd ]; then
     # macOS's script rejects a FIFO on stdin, so it gets /dev/null; at EOF it
     # sends ^D to the pty and still waits for the command to finish.
-    env -u COUCHDB_USER -u COUCHDB_PASSWORD -u LIQUID_SYNC_PUBLIC_URL \
+    env -u COUCHDB_USER -u COUCHDB_PASSWORD -u LIQUID_SYNC_PUBLIC_URL -u XDG_RUNTIME_DIR \
       PATH="$tmp/bin:$PATH" STUB_DIR="$T/stub" LOG_DIR="$T" BASE="$BASE" \
+      PODMAN="${PODMAN_STUB:-$tmp/bin/podman}" TMPDIR="$T/tmpd" \
       COUCHDB_URL="$BASE" ${PUBLIC_URL:+LIQUID_SYNC_PUBLIC_URL="$PUBLIC_URL"} \
       TTY_ERR="$T/err" TTY_RC="$T/rc" ${DECOYS:+$DECOY_ENV} \
       script -q /dev/null bash -c "$wrapper" _ "$T/liquid-sync" "$@" \
@@ -202,8 +257,9 @@ in_tty() {
     # util-linux's script may stop at EOF on stdin, so stdin is a FIFO held
     # open until the command has finished.
     mkfifo "$T/fifo"
-    env -u COUCHDB_USER -u COUCHDB_PASSWORD -u LIQUID_SYNC_PUBLIC_URL \
+    env -u COUCHDB_USER -u COUCHDB_PASSWORD -u LIQUID_SYNC_PUBLIC_URL -u XDG_RUNTIME_DIR \
       PATH="$tmp/bin:$PATH" STUB_DIR="$T/stub" LOG_DIR="$T" BASE="$BASE" \
+      PODMAN="${PODMAN_STUB:-$tmp/bin/podman}" TMPDIR="$T/tmpd" \
       COUCHDB_URL="$BASE" ${PUBLIC_URL:+LIQUID_SYNC_PUBLIC_URL="$PUBLIC_URL"} \
       TTY_ERR="$T/err" TTY_RC="$T/rc" ${DECOYS:+$DECOY_ENV} \
       script -qec "$(printf '%q ' bash -c "$wrapper" _ "$T/liquid-sync" "$@")" /dev/null \
@@ -219,12 +275,18 @@ in_tty() {
 }
 
 calls() { cat "$T/calls.log" 2>/dev/null || true; }
-puts() { calls | grep -v '^GET ' || true; }
+puts() { calls | grep -v -e '^GET ' -e '^PODMAN ' || true; }
+# The writes and container runs, in order.
+steps() { calls | grep -v '^GET ' || true; }
+no_podman() { [ ! -e "$T/podman-argv.log" ]; }
+podman_runs() { grep -c '^run ' "$T/podman-argv.log" 2>/dev/null || true; }
+tmp_clean() { [ -z "$(ls -A "$T/tmpd")" ]; }
 last_line() { tail -n 1 "$T/out"; }
-# True when $1 appears in argv, the environment, stdout or stderr.
+# True when $1 appears in argv, the environment (curl's or podman's), stdout
+# or stderr.
 leaked() {
   local f
-  for f in "$T/argv.log" "$T/env.log" "$T/out" "$T/err"; do
+  for f in "$T/argv.log" "$T/env.log" "$T/podman-argv.log" "$T/podman-env.log" "$T/out" "$T/err"; do
     [ -e "$f" ] && grep -qF -- "$1" "$f" && return 0
   done
   return 1
@@ -287,6 +349,9 @@ new_tree
 puts_ok notes
 in_tty vault add notes
 gen="$(sed -n 's/^  Password:   \([A-Za-z0-9]*\)$/\1/p' "$T/out")"
+phr="$(sed -n 's/^  Passphrase: \([A-Za-z0-9]*\)$/\1/p' "$T/out")"
+LS_GETS="GET /notes/_local/obsydian_livesync_milestone admin no
+GET /notes/_local/obsidian_livesync_sync_parameters admin no"
 if [ "$rc" -ne 0 ]; then
   fail "AC3 fresh add" "rc=$rc $(cat "$T/err")"
 elif [ "$(puts)" != "$FRESH_PUTS" ]; then
@@ -300,6 +365,16 @@ elif [ "$(sed -n 2p "$T/bodies.log")" != "{\"name\":\"notes\",\"password\":\"$ge
 elif ! grep -q "Server URL: $BASE\$" "$T/out" || ! grep -q 'Database:   notes$' "$T/out" \
   || ! grep -q 'Username:   notes$' "$T/out" || ! grep -q 'docs/runbooks/add-device.md' "$T/out"; then
   fail "AC3 fresh add" "join details missing: $(cat "$T/out")"
+elif [ "$(steps)" != "$(printf 'PODMAN settings\n%s\nPODMAN setup' "$FRESH_PUTS")" ]; then
+  fail "AC3 fresh add" "writes and runs out of order: $(steps | tr '\n' ';')"
+elif [ "$(calls | tail -n 2)" != "$LS_GETS" ]; then
+  fail "AC3 fresh add" "the _local documents weren't checked after the setup run"
+elif ! printf '%s\n' "$phr" | grep -Eq '^[A-Za-z0-9]{32}$' || [ "$phr" = "$gen" ]; then
+  fail "AC3 fresh add" "no 32-character alphanumeric passphrase of its own on stdout"
+elif [ "$(grep -cF -- "$gen" "$T/out")" -ne 1 ] || [ "$(grep -cF -- "$phr" "$T/out")" -ne 1 ]; then
+  fail "AC3 fresh add" "the password or passphrase isn't printed exactly once"
+elif ! grep -q 'Generate a random ID key' "$T/out" || grep -q 'sls-id-v1' "$T/out"; then
+  fail "AC3 fresh add" "the ID key line is missing, or a recovery code was printed"
 elif [ "$(last_line)" != "vault add: changed" ]; then
   fail "AC3 fresh add" "last line: $(last_line)"
 else
@@ -313,6 +388,22 @@ elif grep -qF -- "$ADMIN_PW" "$T/argv.log" "$T/env.log" "$T/err" "$T/out"; then
   fail "AC4 no secrets in argv or stderr" "the admin password leaked"
 elif ! grep -qF -- "$ADMIN_PW" "$T/stdin.log"; then
   fail "AC4 no secrets in argv or stderr" "the admin login didn't reach curl on stdin"
+elif [ -z "$phr" ] || grep -qF -- "$phr" "$T/argv.log" "$T/env.log" "$T/err"; then
+  fail "AC4 no secrets in argv or stderr" "the passphrase is missing, or in curl's argv, environment or stderr"
+elif grep -qF -e "$gen" -e "$phr" -e "$ADMIN_PW" "$T/podman-argv.log" "$T/podman-env.log"; then
+  fail "AC4 no secrets in argv or stderr" "a secret is in podman's argv or environment"
+elif ! grep -qF -- "\"password\":\"$gen\"" "$T/podman-stdin.log" || ! grep -qF -- "\"passphrase\":\"$phr\"" "$T/podman-stdin.log" \
+  || grep -qF -- "$ADMIN_PW" "$T/podman-stdin.log"; then
+  fail "AC4 no secrets in argv or stderr" "the settings container didn't get the member's secrets (only) on stdin"
+elif [ "$(grep '^run ' "$T/podman-argv.log" | grep -c -e '--rm --cap-drop=all --security-opt no-new-privileges --read-only --tmpfs /tmp --pull=never --userns=keep-id')" -ne 2 ]; then
+  fail "AC4 no secrets in argv or stderr" "a podman run lacks the hardening flags: $(grep '^run ' "$T/podman-argv.log" | cut -c1-200)"
+elif ! grep -q -- '--network none' "$T/podman-argv.log" || ! grep -q -- '--network liquid-sync_test ' "$T/podman-argv.log" \
+  || ! grep -qF 'chmodSync(f, 0o600)' "$T/podman-argv.log"; then
+  fail "AC4 no secrets in argv or stderr" "the settings run isn't offline, the setup run isn't on the stack's network, or the file isn't made 0600"
+elif [ "$(cat "$T/podman-modes.log")" != "$(printf 'settings dir 700\nsetup dir 700')" ]; then
+  fail "AC4 no secrets in argv or stderr" "settings directory modes: $(tr '\n' ';' <"$T/podman-modes.log")"
+elif ! tmp_clean; then
+  fail "AC4 no secrets in argv or stderr" "the settings directory is left: $(ls -A "$T/tmpd")"
 else
   ok "AC4 no secrets in argv or stderr"
 fi
@@ -323,8 +414,8 @@ puts_ok notes
 run vault add notes
 if [ "$rc" -eq 0 ] || [ -n "$(puts)" ]; then
   fail "AC4 not a terminal" "rc=$rc, writes: $(puts | tr '\n' ';')"
-elif ! grep -q 'terminal' "$T/err" || grep -q 'Password' "$T/out" || [ -e "$T/bodies.log" ]; then
-  fail "AC4 not a terminal" "no explanation, or a password was produced"
+elif ! grep -q 'terminal' "$T/err" || grep -q 'Password' "$T/out" || [ -e "$T/bodies.log" ] || ! no_podman; then
+  fail "AC4 not a terminal" "no explanation, a password was produced, or podman ran"
 elif grep -qF -- "$ADMIN_PW" "$T/argv.log" "$T/env.log" "$T/out" "$T/err"; then
   fail "AC4 not a terminal" "the admin password leaked"
 else
@@ -335,10 +426,10 @@ fi
 new_tree
 complete notes
 run vault add notes
-if [ "$rc" -ne 0 ] || [ -n "$(puts)" ]; then
-  fail "AC5 re-run" "rc=$rc, writes: $(puts | tr '\n' ';')"
+if [ "$rc" -ne 0 ] || [ -n "$(puts)" ] || ! no_podman; then
+  fail "AC5 re-run" "rc=$rc, writes: $(puts | tr '\n' ';'), podman: $(podman_runs)"
 elif ! grep -q 'database notes: in place' "$T/out" || ! grep -q '_security: in place' "$T/out" \
-  || ! grep -q 'user notes: in place, password unchanged' "$T/out"; then
+  || ! grep -q 'user notes: in place, password unchanged' "$T/out" || ! grep -q 'LiveSync setup: in place' "$T/out"; then
   fail "AC5 re-run" "output doesn't report each part in place: $(cat "$T/out")"
 elif grep -q 'Password' "$T/out" || [ "$(last_line)" != "vault add: unchanged" ]; then
   fail "AC5 re-run" "printed a password or last line is $(last_line)"
@@ -348,7 +439,7 @@ fi
 
 # 0013 AC5: the 0013 R6 repair after a client's Overwrite Server.
 new_tree
-db_present notes 3; sec_is notes "$SEC_DEFAULT"; user_present notes
+db_present notes 3; sec_is notes "$SEC_DEFAULT"; user_present notes; ls_done notes
 answer PUT /notes/_security 200 '{"ok":true}'
 run vault add notes
 if [ "$rc" -ne 0 ] || [ "$(puts)" != "PUT /notes/_security admin yes" ]; then
@@ -362,9 +453,19 @@ fi
 # 0013 AC6: refusals. Each case sets up the stub, then refuses with no PUT.
 refusal() {
   local name="$1"
-  run vault add notes
-  if [ "$rc" -ne 2 ] || [ -n "$(puts)" ]; then
-    fail "AC6 $name" "rc=$rc (want 2), writes: $(puts | tr '\n' ';')"
+  case "${2:-}" in
+    tty) in_tty vault add notes ;;
+    # Apply mode with the right password and a passphrase, so only the
+    # documents rule can refuse.
+    apply)
+      answer GET /_session 200 '{"ok":true,"userCtx":{"name":"notes","roles":[]}}' "" notes
+      printf '%s\n%s\n' 'Apply-Secret-0123456789' 'Apply-Phrase-0123456789' >"$T/in"
+      STDIN="$T/in" run vault add notes --password-stdin
+      ;;
+    *) run vault add notes ;;
+  esac
+  if [ "$rc" -ne 2 ] || [ -n "$(puts)" ] || ! no_podman; then
+    fail "AC6 $name" "rc=$rc (want 2), writes: $(puts | tr '\n' ';'), podman: $(podman_runs)"
   elif [ ! -s "$T/err" ] || grep -q '^vault add: \(un\)\{0,1\}changed$' "$T/out"; then
     fail "AC6 $name" "no message, or a success line"
   else
@@ -387,6 +488,18 @@ refusal "user with role"
 new_tree; db_present notes 0; user_present notes
 sec_is notes '{"cluster":{},"members":{"names":["notes"],"roles":[]}}'
 refusal "extra _security key"
+new_tree; db_present notes 3; sec_is notes "$(sec_ours notes)"; user_present notes
+refusal "documents, no milestone" apply
+new_tree; db_present notes 0; sec_is notes "$(sec_ours notes)"; user_present notes
+refusal "interactive setup, user exists" tty
+grep -q -- '--password-stdin' "$T/err" || fail "AC6 interactive setup, user exists" "no hint naming --password-stdin: $(cat "$T/err")"
+new_tree; db_present notes 1; sec_is notes "$(sec_ours notes)"; user_present notes
+answer GET /notes/_local/obsydian_livesync_milestone 200 '{"_id":"_local/obsydian_livesync_milestone"}'
+refusal "half set up"
+grep -q 'teardown' "$T/err" || fail "AC6 half set up" "no pointer to the teardown: $(cat "$T/err")"
+new_tree; db_present notes 1; sec_is notes "$(sec_ours notes)"; user_present notes
+answer GET /notes/_local/obsidian_livesync_sync_parameters 200 '{"_id":"_local/obsidian_livesync_sync_parameters"}'
+refusal "parameters only, documents" apply
 
 # 0013 AC6: another writer creates the database between the read and the PUT.
 new_tree
@@ -397,8 +510,8 @@ sec_is notes '{"admins":{"names":[],"roles":[]},"members":{"names":["alice"],"ro
 in_tty vault add notes
 if [ "$rc" -ne 1 ] || [ "$(puts)" != "PUT /notes admin no" ]; then
   fail "AC6 412 race" "rc=$rc (want 1), writes: $(puts | tr '\n' ';')"
-elif grep -q 'Password' "$T/out" || grep -q '^vault add: \(un\)\{0,1\}changed$' "$T/out"; then
-  fail "AC6 412 race" "printed a password or a success line"
+elif grep -q 'Password' "$T/out" || grep -q '^vault add: \(un\)\{0,1\}changed$' "$T/out" || ! tmp_clean; then
+  fail "AC6 412 race" "printed a password or a success line, or left the settings directory"
 else
   ok "AC6 412 race"
 fi
@@ -412,8 +525,10 @@ for form in global command; do
   if [ "$rc" -ne 0 ] || [ -n "$(puts)" ]; then
     fail "AC7 dry run ($form)" "rc=$rc, writes: $(puts | tr '\n' ';')"; dry_ok=0
   elif ! grep -q 'would create database notes' "$T/out" || ! grep -q 'would set notes/_security' "$T/out" \
-    || ! grep -q 'would create user notes' "$T/out"; then
+    || ! grep -q 'would create user notes' "$T/out" || ! grep -q 'would set up LiveSync' "$T/out"; then
     fail "AC7 dry run ($form)" "steps missing: $(cat "$T/out")"; dry_ok=0
+  elif ! no_podman; then
+    fail "AC7 dry run ($form)" "podman ran"; dry_ok=0
   elif grep -Eq '[A-Za-z0-9]{32}' "$T/out" || [ -e "$T/bodies.log" ]; then
     fail "AC7 dry run ($form)" "a password was produced"; dry_ok=0
   elif [ "$(last_line)" != "vault add: would change" ]; then
@@ -455,7 +570,7 @@ else fail "AC8 list empty" "rc=$rc, output: $(cat "$T/out")"; fi
 
 # 0013 AC9: errors fail with a message and no success line.
 errors_ok=1
-no_success() { ! grep -q '^vault add: \(un\)\{0,1\}changed$' "$T/out" && ! grep -q 'Password' "$T/out"; }
+no_success() { ! grep -q '^vault add: \(un\)\{0,1\}changed$' "$T/out" && ! grep -q -e 'Password' -e 'Passphrase' "$T/out"; }
 new_tree; rm "$T/couchdb.env"
 run vault add notes
 if [ "$rc" -eq 0 ] || ! grep -q 'couchdb.env' "$T/err" || ! no_success; then
@@ -481,6 +596,54 @@ if [ "$rc" -eq 0 ] || ! no_success; then
   fail "AC9 errors" "an unreadable database body: rc=$rc"; errors_ok=0
 fi
 [ "$errors_ok" -eq 0 ] || ok "AC9 errors"
+
+# 0013 AC9: the LiveSync setup's failures. two_lines writes apply mode's
+# input (password, passphrase) into the case's tree.
+two_lines() { printf '%s\n%s\n' 'Apply-Secret-0123456789' 'Apply-Phrase-0123456789' >"$T/in"; }
+new_tree; puts_ok notes; : >"$T/stub/podman-setup-fail"
+in_tty vault add notes
+if [ "$rc" -ne 1 ] || grep -q '^vault add: \(un\)\{0,1\}changed$' "$T/out" || ! tmp_clean; then
+  fail "AC9 setup run fails" "rc=$rc (want 1), a success line, or the settings directory left"
+elif [ "$(grep -c '^PARTIAL: vault add failed after this was set' "$T/out")" -ne 1 ] \
+  || [ "$(grep -c '^  Password:   [A-Za-z0-9]\{32\}$' "$T/out")" -ne 1 ] \
+  || [ "$(grep -c '^  Passphrase: [A-Za-z0-9]\{32\}$' "$T/out")" -ne 1 ]; then
+  fail "AC9 setup run fails" "no single PARTIAL join block: $(cat "$T/out")"
+else
+  ok "AC9 setup run fails"
+fi
+new_tree; puts_ok notes; : >"$T/stub/podman-setup-partial"; two_lines
+STDIN="$T/in" run vault add notes --password-stdin
+if [ "$rc" -eq 1 ] && no_success && tmp_clean && grep -q 'milestone' "$T/err"; then ok "AC9 setup leaves a document missing"
+else fail "AC9 setup leaves a document missing" "rc=$rc $(cat "$T/err")"; fi
+new_tree; puts_ok notes; : >"$T/stub/podman-settings-fail"
+in_tty vault add notes
+if [ "$rc" -eq 1 ] && [ -z "$(puts)" ] && no_success && ! grep -q PARTIAL "$T/out" && tmp_clean \
+  && [ "$(podman_runs)" -eq 1 ]; then
+  ok "AC9 settings container fails"
+else
+  fail "AC9 settings container fails" "rc=$rc, writes: $(puts | tr '\n' ';'), runs: $(podman_runs), out: $(cat "$T/out")"
+fi
+new_tree; puts_ok notes; two_lines
+STDIN="$T/in" PODMAN_STUB="$T/no-such-podman" run vault add notes --password-stdin
+if [ "$rc" -eq 1 ] && [ -z "$(puts)" ] && no_success && grep -q 'podman' "$T/err"; then ok "AC9 podman missing"
+else fail "AC9 podman missing" "rc=$rc, writes: $(puts | tr '\n' ';') $(cat "$T/err")"; fi
+
+# 0013 AC9: a signal during the setup run still deletes the settings
+# directory. bash runs the trap once the (sleeping) stub returns.
+new_tree; puts_ok notes; echo 2 >"$T/stub/podman-setup-sleep"; two_lines
+set +e
+env -u COUCHDB_USER -u COUCHDB_PASSWORD -u LIQUID_SYNC_PUBLIC_URL -u XDG_RUNTIME_DIR \
+  PATH="$tmp/bin:$PATH" STUB_DIR="$T/stub" LOG_DIR="$T" BASE="$BASE" COUCHDB_URL="$BASE" \
+  PODMAN="$tmp/bin/podman" TMPDIR="$T/tmpd" \
+  "$T/liquid-sync" vault add notes --password-stdin <"$T/in" >"$T/out" 2>"$T/err" &
+pid=$!
+for _ in $(seq 1 100); do [ -e "$T/setup-started" ] && break; sleep 0.05; done
+started=0; [ -e "$T/setup-started" ] && started=1
+kill -TERM "$pid" 2>/dev/null
+wait "$pid"; rc=$?
+set -e
+if [ "$started" -eq 1 ] && [ "$rc" -ne 0 ] && tmp_clean && no_success; then ok "AC9 setup killed"
+else fail "AC9 setup killed" "started=$started rc=$rc left: $(ls -A "$T/tmpd")"; fi
 new_tree; puts_ok notes
 PUBLIC_URL=https://example.invalid in_tty vault add notes
 if [ "$rc" -eq 0 ] && grep -q '^  Server URL: https://example.invalid$' "$T/out"; then ok "AC9 public URL"
@@ -495,15 +658,22 @@ apply_run() {
 }
 apply_clean() { ! leaked "$1"; }
 
+APP='Apply-Phrase-0123456789'
 new_tree; puts_ok notes
-apply_run "$APW"$'\n'
+apply_run "$APW"$'\n'"$APP"$'\n'
 if [ "$rc" -ne 0 ] || [ "$(puts)" != "$FRESH_PUTS" ]; then
   fail "AC14 apply fresh" "rc=$rc $(cat "$T/err"), writes: $(puts | tr '\n' ';')"
+elif [ "$(steps)" != "$(printf 'PODMAN settings\n%s\nPODMAN setup' "$FRESH_PUTS")" ]; then
+  fail "AC14 apply fresh" "runs out of order: $(steps | tr '\n' ';')"
+elif ! grep -qF -- "\"passphrase\":\"$APP\"" "$T/podman-stdin.log" || ! apply_clean "$APP" \
+  || grep -qF -- "$APP" "$T/stdin.log" "$T/bodies.log"; then
+  fail "AC14 apply fresh" "the passphrase went somewhere other than the settings container's stdin"
 elif [ "$(sed -n 2p "$T/bodies.log")" != "{\"name\":\"notes\",\"password\":\"$APW\",\"roles\":[],\"type\":\"user\"}" ]; then
   fail "AC14 apply fresh" "user body doesn't carry the supplied password"
 elif ! apply_clean "$APW" || grep -qF -- "$ADMIN_PW" "$T/argv.log" "$T/env.log"; then
   fail "AC14 apply fresh" "a password appears in argv, the environment, stdout or stderr"
-elif ! grep -q 'user notes created' "$T/out" || [ "$(last_line)" != "vault add: changed" ]; then
+elif ! grep -q 'user notes created' "$T/out" || ! grep -q 'LiveSync setup written' "$T/out" \
+  || [ "$(last_line)" != "vault add: changed" ]; then
   fail "AC14 apply fresh" "output: $(cat "$T/out")"
 else
   ok "AC14 apply fresh"
@@ -561,19 +731,25 @@ if ! grep -q '^GET /_up ' "$T/calls.log" 2>/dev/null; then
 fi
 [ "$bad_ok" -eq 0 ] || ok "AC14 apply bad password"
 
+# A vault that's set up but lost its user needs only line 1.
 line_ok=1
 for case in ' sp-Password-1234 |no final newline' $'first-line-pass-123\nsecond line|two lines'; do
   input="${case%|*}"
   want="${input%%$'\n'*}"
-  new_tree; puts_ok notes
+  new_tree; puts_ok notes; db_present notes 3; sec_is notes "$R3_BODY"; ls_done notes
   apply_run "$input"
   if [ "$rc" -ne 0 ] || ! grep -qF -- "\"password\":\"$want\"," "$T/bodies.log"; then
     fail "AC14 apply exact line" "${case#*|}: rc=$rc, body: $(sed -n 2p "$T/bodies.log" 2>/dev/null)"; line_ok=0
   fi
 done
+new_tree; puts_ok notes
+apply_run "$APW"$'\n'' sp-Phrase-0123456789 '
+if [ "$rc" -ne 0 ] || ! grep -qF -- '"passphrase":" sp-Phrase-0123456789 "' "$T/podman-stdin.log"; then
+  fail "AC14 apply exact line" "passphrase with spaces, no final newline: rc=$rc $(cat "$T/err")"; line_ok=0
+fi
 [ "$line_ok" -eq 0 ] || ok "AC14 apply exact line"
 
-new_tree; db_present notes 3; sec_is notes "$SEC_DEFAULT"; user_present notes
+new_tree; db_present notes 3; sec_is notes "$SEC_DEFAULT"; user_present notes; ls_done notes
 answer GET /_session 401 "$SESSION_NO" "" notes
 answer PUT /notes/_security 200 '{"ok":true}'
 answer PUT "$USER_PUT" 201 '{"ok":true}'
@@ -586,7 +762,7 @@ else
 fi
 
 new_tree; puts_ok notes; user_present notes; answer GET /_session 200 "$SESSION_OK" "" notes
-apply_run "$APW"
+apply_run "$APW"$'\n'"$APP"
 if [ "$rc" -eq 0 ] && [ "$(puts)" = "$(printf 'PUT /notes admin no\nPUT /notes/_security admin yes')" ] \
   && [ "$(last_line)" = "vault add: changed" ]; then
   ok "AC14 apply lost database"
@@ -594,7 +770,7 @@ else
   fail "AC14 apply lost database" "rc=$rc, writes: $(puts | tr '\n' ';')"
 fi
 
-new_tree; puts_ok notes; db_present notes 3; sec_is notes "$R3_BODY"
+new_tree; puts_ok notes; db_present notes 3; sec_is notes "$R3_BODY"; ls_done notes
 apply_run "$APW"
 if [ "$rc" -eq 0 ] && [ "$(puts)" = "PUT $USER_PUT admin yes" ] && [ "$(last_line)" = "vault add: changed" ]; then
   ok "AC14 apply lost user"
@@ -604,8 +780,9 @@ fi
 
 race_ok=1
 new_tree; puts_ok notes; answer PUT "$USER_PUT" 409 '{"error":"conflict","reason":"Document update conflict."}'
-apply_run "$APW"
-if [ "$rc" -ne 1 ] || [ "$(puts | grep -c "$USER_PUT")" -ne 1 ] || ! no_success || ! apply_clean "$APW"; then
+apply_run "$APW"$'\n'"$APP"
+if [ "$rc" -ne 1 ] || [ "$(puts | grep -c "$USER_PUT")" -ne 1 ] || ! no_success || ! apply_clean "$APW" \
+  || [ "$(podman_runs)" -ne 1 ] || ! tmp_clean; then
   fail "AC14 apply create race" "rc=$rc, writes: $(puts | tr '\n' ';')"; race_ok=0
 fi
 [ "$race_ok" -eq 0 ] || ok "AC14 apply create race"
@@ -618,7 +795,7 @@ else
   fail "AC14 apply update race" "rc=$rc, writes: $(puts | tr '\n' ';')"
 fi
 
-new_tree; db_present notes 3; sec_is notes "$R3_BODY"; user_present notes '[]' '"foo-1":"x",'
+new_tree; db_present notes 3; sec_is notes "$R3_BODY"; user_present notes '[]' '"foo-1":"x",'; ls_done notes
 answer GET /_session 401 "$SESSION_NO" "" notes
 apply_run "$APW"
 if [ "$rc" -eq 2 ] && [ -z "$(puts)" ] && [ -s "$T/err" ]; then ok "AC14 apply extra fields"
@@ -627,7 +804,7 @@ else fail "AC14 apply extra fields" "rc=$rc, writes: $(puts | tr '\n' ';')"; fi
 # A password with " and \ reaches the body as JSON that decodes to itself.
 QPW='q"uo\te-Pass\\word-1'
 new_tree; puts_ok notes
-apply_run "$QPW"
+apply_run "$QPW"$'\n'"$APP"
 got="$(sed -n 2p "$T/bodies.log" 2>/dev/null)"
 got="${got#*\"password\":\"}"
 got="${got%\",\"roles\":*}"
@@ -640,7 +817,7 @@ if [ "$rc" -ne 0 ] || [ "$decoded" != "$QPW" ]; then
   fail "AC14 apply quoting" "rc=$rc, decoded: $decoded"
 elif [[ $stripped == *[\"\\]* ]]; then
   fail "AC14 apply quoting" "an unescaped quote or backslash in the JSON: $got"
-elif grep -qF -- "$QPW" "$T/argv.log" "$T/env.log" "$T/out" "$T/err"; then
+elif grep -qF -- "$QPW" "$T/argv.log" "$T/env.log" "$T/out" "$T/err" "$T/podman-argv.log" "$T/podman-env.log"; then
   fail "AC14 apply quoting" "the password appears in argv, the environment or output"
 else
   ok "AC14 apply quoting"
@@ -655,13 +832,45 @@ else
   fail "AC14 apply dry run" "rc=$rc, output: $(cat "$T/out")"
 fi
 
+# 0013 AC14: apply mode and LiveSync's setup.
+new_tree; puts_ok notes
+apply_run "$APW"$'\n'
+if [ "$rc" -eq 2 ] && [ -z "$(puts)" ] && no_podman && grep -q 'line 2' "$T/err"; then ok "AC14 apply missing setup lines"
+else fail "AC14 apply missing setup lines" "rc=$rc, writes: $(puts | tr '\n' ';') $(cat "$T/err")"; fi
+new_tree; puts_ok notes
+apply_run "$APW"$'\n''short-phrase'$'\n'
+if [ "$rc" -eq 2 ] && [ -z "$(puts)" ] && no_podman; then ok "AC14 apply bad passphrase"
+else fail "AC14 apply bad passphrase" "rc=$rc, writes: $(puts | tr '\n' ';')"; fi
+# A vault with the user and _security but no LiveSync setup: what a failed
+# setup run, or a client's attempt, leaves.
+setup_existing() {
+  local name="$1"
+  apply_run "$APW"$'\n'"$APP"$'\n'
+  if [ "$rc" -eq 0 ] && [ -z "$(puts)" ] && [ "$(steps)" = "$(printf 'PODMAN settings\nPODMAN setup')" ] \
+    && grep -q 'LiveSync setup written' "$T/out" && [ "$(last_line)" = "vault add: changed" ] && tmp_clean; then
+    ok "AC14 $name"
+  else
+    fail "AC14 $name" "rc=$rc, steps: $(steps | tr '\n' ';') $(cat "$T/err")"
+  fi
+}
+new_tree; db_present notes 0; sec_is notes "$R3_BODY"; user_present notes; answer GET /_session 200 "$SESSION_OK" "" notes
+setup_existing "apply set up existing"
+new_tree; db_present notes 0; sec_is notes "$R3_BODY"; user_present notes; answer GET /_session 200 "$SESSION_OK" "" notes
+answer GET /notes/_local/obsidian_livesync_sync_parameters 200 '{"_id":"_local/obsidian_livesync_sync_parameters"}'
+setup_existing "apply parameters only"
+new_tree; db_present notes 1; sec_is notes "$R3_BODY"; user_present notes; answer GET /_session 200 "$SESSION_OK" "" notes
+answer GET /notes/obsydian_livesync_version 200 '{"_id":"obsydian_livesync_version","_rev":"2-582c","version":12}'
+setup_existing "apply version document only"
+
 # 0013 R5: names the caller exported can't carry a password to curl.
 decoy_ok=1
 new_tree; puts_ok notes
 DECOYS=1 in_tty vault add notes
 gen="$(sed -n 's/^  Password:   \([A-Za-z0-9]*\)$/\1/p' "$T/out")"
-if [ "$rc" -ne 0 ] || [ -z "$gen" ] || grep -qF -- "$gen" "$T/env.log" || grep -qF -- "$ADMIN_PW" "$T/env.log"; then
-  fail "R5 exported names" "interactive: rc=$rc, or a password in curl's environment"; decoy_ok=0
+phr="$(sed -n 's/^  Passphrase: \([A-Za-z0-9]*\)$/\1/p' "$T/out")"
+if [ "$rc" -ne 0 ] || [ -z "$gen" ] || [ -z "$phr" ] \
+  || grep -qF -e "$gen" -e "$phr" -e "$ADMIN_PW" "$T/env.log" "$T/podman-env.log"; then
+  fail "R5 exported names" "interactive: rc=$rc, or a secret in curl's or podman's environment"; decoy_ok=0
 fi
 new_tree; complete notes; answer GET /_session 401 "$SESSION_NO" "" notes
 answer PUT "$USER_PUT" 201 '{"ok":true}'
