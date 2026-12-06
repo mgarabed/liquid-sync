@@ -183,7 +183,7 @@ Each step leaves `sdlc verify` green. Tests land with the code they prove.
   - The owner runs interactive `vault add` in their own terminal (on the Pi, with `ssh -t` as before), then follows `add-device.md` on the Mac (generating the ID key) and the iPhone (importing its recovery code), both with new empty vaults, then copies fixture files into the Mac's vault.
   - Every box ticked pass or fail. Any admin-only prompt, or any offer of only Overwrite, Rebuild or Initialise: stop and report.
   - The owner pastes the ticked checklist into the PR, with no secrets.
-- [ ] 17. **Finish.** Run `sdlc verify` (must end `verify: PASS`) and AC13's grep over `git diff main`, and record both in the PR.
+- [x] 17. **Finish.** Run `sdlc verify` (must end `verify: PASS`) and AC13's grep over `git diff main`, and record both in the PR. 2026-12-06: `verify: PASS (shellcheck, quadlets, tests)`; AC13's grep shows only placeholders (`<tailnet>`), variable names, docs naming the `sls-id-v` prefix, the tests' `fake…` values and LiveSync's public `SALT_OF_PASSPHRASE` constant.
 
 ## Risks
 - **Reopened spec, riskiest first.**
