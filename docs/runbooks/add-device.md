@@ -87,8 +87,11 @@ one for a test). Never paste it anywhere else.
      **Proceed with manual configuration**.
    - [ ] Passed as the vault's user, with no admin-only prompt.
 5. On **End-to-End Encryption**, turn it on with the `<passphrase>`. Turn
-   **Obfuscate Properties** on. Note both choices: later devices need the
-   same.
+   **Obfuscate Properties** on. Under **ID generation**, choose **Generate a
+   random ID key**, not "Keep current configuration", which falls back to
+   legacy IDs derived from the passphrase. Note these choices: later devices
+   need the same passphrase and Obfuscate setting, and they import this ID
+   key (see [Later devices](#later-devices), step 5).
    - [ ] Passed.
 6. On **Choose a synchronisation remote**, choose **CouchDB**, then
    **Continue to CouchDB setup**, and enter what `vault add` printed:
