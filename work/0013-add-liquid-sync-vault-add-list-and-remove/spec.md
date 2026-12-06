@@ -21,6 +21,7 @@ from: intent.md
 - [x] **A lost or unshown password.** Nothing is stored, so if an interactive run dies after the user is created and before the password is shown (a narrow window), or the owner loses it, an interactive re-run reports the user as present and doesn't reset it. — **decided (owner, 2026-12-06):** apply mode covers it. `vault add <vault> --password-stdin` with a new password converges the user to that password (R14). No separate reset command is needed.
 - [x] **The ID key is a second secret a joining device needs.** With E2EE and Obfuscate Properties on, the first device generates an ID key. Every later device needs its recovery code (`sls-id-v…`), or sync fails with "The remote document IDs do not match the configured ID key" (0005). `vault add` can't provide it: the key is generated on a client. — **decided (owner, 2026-12-06):** the join runbook carries 0005's recovery-code steps for the second and later devices. 0014's setup URI removes this step at M2.
 - [x] **Apply mode puts the vault's password in the host tool's secret store.** That's a second copy of a client credential outside your password manager, which ADR 0002 already accepts for the archiver's secrets on the host. The password reaches `vault add` on stdin only, never in argv or the environment, and `vault add` never echoes it. — decided (owner, 2026-12-06): apply support is in this item. The host tool's side (where it keeps the secret, how it calls `vault add`) is the host tool's work, not this repo's.
+- [x] **A changed password locks out every joined device at once.** In apply mode, a rotated or wrong secret in the host tool updates the user, and every device's stored password stops working until it's re-entered. — decided: this is what converging means, and the next apply with the right secret restores it. The runbook says that changing the secret means re-entering it on every device, and `vault add` says "password updated" whenever it happens.
 - [x] **Builds on merged work only.** 0012 (the CLI, `lib/common.sh`, the stubbed-podman test pattern) is merged. 0003's runbook flow and 0005's phone join are the source for the procedures. 0021 later extends `vault add` with the archive mirror and its users. It depends on this item, not the reverse, so no `sdlc dep` is needed here.
 
 ## Requirements
@@ -33,10 +34,11 @@ from: intent.md
 - R4: In interactive mode, when `vault add` creates the user, it generates a random 32-character alphanumeric password from `/dev/urandom`, the way `init` does, so it can be typed. It prints the password once on stdout together with what a device needs to join by hand: the server URL, the database name, the user name, and a pointer to the join runbook. It stores the password nowhere.
 - R5: The password, generated or supplied, never appears in argv, the environment, stdout in apply mode, stderr, `--dry-run` output, a file, or a log. In interactive mode, when stdout isn't a terminal and the user doesn't exist yet, `vault add` refuses with a non-zero exit and an explanation, before any write.
 - R6: `vault add` is idempotent in both modes. On a vault that's already complete (in apply mode, including the user's password already matching the supplied one) it makes no writes, reports each part as already in place, prints no password, and exits 0. Interactive mode never changes an existing user's password. It repairs exactly one case: the user exists with no roles, and the database's `_security` is the empty admin-only default, which is what a client's Overwrite Server leaves. It rewrites `_security` to R3's and says so.
-- R7: `vault add` never changes something it doesn't own. It refuses, with no writes and a non-zero exit, when any of these hold:
+- R7: `vault add` never changes something it doesn't own. It refuses when any of these hold. A refusal found by the reads comes before any write and exits 2. The one found after a write (the 412 re-check) exits 1.
   - the database's `_security` is neither R3's exactly nor the empty default (any other name or any role, in members or admins, including `admins.names: ["<vault>"]`)
-  - the database exists, the user doesn't, and the database holds any documents (`doc_count` > 0). A database it never created isn't adopted.
+  - the database exists, the user doesn't, the database holds documents (`doc_count` > 0), and its `_security` isn't exactly R3's. A database it never created isn't adopted. With R3's `_security` the database is evidently a vault whose user was lost (a `_users` restore, a deleted user), so the user is created again.
   - the user exists with any role
+  - in apply mode, the password needs updating and the user document holds fields other than `_id`, `_rev`, `name`, `type`, `roles` and CouchDB's own password fields (`password_scheme`, `iterations`, `derived_key`, `salt`, `pbkdf2_prf`), since the whole-document `PUT` would drop them
   - `PUT /<vault>` answers 412 (another writer created it in the meantime) and a fresh read of `_security` fails these checks
 
   It never reads, changes or deletes the database's documents.
@@ -51,8 +53,8 @@ from: intent.md
 
   `docs/runbooks/local-sync-test.md`'s database and user setup points to `vault add` instead of its curl steps. README lists the commands.
 - R13: A device joined by hand per R12, with the member login only, syncs edits both ways with another joined device. The admin login is never entered on a client.
-- R14: `vault add <vault> --password-stdin` (apply mode) reads the password from the first line of stdin. It refuses, before any request, a password shorter than 16 characters or containing a control character. It needs no terminal and prints no password. It makes CouchDB match the declared state: it creates whatever R3 lists that's missing, with the supplied password. When the user exists, it checks the supplied password by authenticating as the user. If that fails with 401, it sets the user's password to the supplied one, keeping `roles: []`, and says "password updated". All of R2, R6 and R7 apply unchanged.
-- R15: Every `vault add` run that exits 0 ends with exactly one line, `vault add: changed` or `vault add: unchanged`, so an apply can report changed or ok without parsing the rest. A dry run ends with `vault add: would change` or `vault add: unchanged`.
+- R14: `vault add <vault> --password-stdin` (apply mode) reads the password from the first line of stdin, exactly as written: leading and trailing spaces are kept, a missing final newline is fine, and anything after the first line is ignored. Before any request, it refuses (exit 2) when stdin is a terminal, or when the password is shorter than 16 bytes or holds anything but printable ASCII (0x20 to 0x7e; so tabs, CR, DEL and non-ASCII bytes are all refused). It needs no terminal on stdout and prints no password. It makes CouchDB match the declared state: it creates whatever R3 lists that's missing, with the supplied password. When the user exists, it checks the supplied password by authenticating as the user against `/_session`, which answers 200 or 401 whatever state the database or `_security` is in. If that fails with 401, it sets the user's password to the supplied one, keeping `roles: []`, and says "password updated". The check is point-in-time; a stale CouchDB auth cache can at worst cause one extra or one skipped update, which the next apply corrects, so the run doesn't re-verify after writing. All of R2, R6 and R7 apply unchanged.
+- R15: A real `vault add` run that exits 0 ends with exactly one line, `vault add: changed` or `vault add: unchanged`, so an apply can report changed or ok without parsing the rest. A dry run ends with `vault add: would change`, `vault add: unchanged`, or `vault add: would refuse` (when a real run would refuse). A run that fails or refuses prints no such line. Exit 1 after a write means the vault may be partly done; re-running is always safe, because every step reads before it writes.
 
 ## Design
 **CLI shape.** `liquid-sync`'s `main` gains a `vault` case that dispatches to `cmd_vault` with `add`, `list` and `--help`, in the style of `cmd_init`'s argument loop. Help texts are heredocs like `usage_init`. The existing global `--dry-run` sets `dry_run=1`, and `vault add` also accepts `--dry-run` after its name.
@@ -62,19 +64,19 @@ from: intent.md
 - A request body that holds the password goes in the same stdin config as a `data-binary = "…"` line, escaped with the existing `escape` helper. That's the runbook's pattern, so the password is never in argv. Every request with a JSON body sends `Content-Type: application/json`; CouchDB answers 415 without it, and the test stub rejects a body without it.
 - The admin-credential loading and wait that `cmd_init` does in step 3 moves into a helper both commands use, minus the wait. `vault` commands do one `/_up` check and fail at once if it isn't 200.
 
-**Two modes.** Interactive (the default) generates the password and shows it once on a terminal. Apply (`--password-stdin`) reads it from stdin, which is the host tool's secret store, and shows nothing. The steps are the same; the mode changes only steps 3, 6, 9 and 10.
+**Two modes.** Interactive (the default) generates the password and shows it once on a terminal. Apply (`--password-stdin`) reads it from stdin, which is the host tool's secret store, and shows nothing. The steps are the same; the mode changes steps 1, 3, 4, 5, 6, 9 and 10.
 
 **`vault add <vault>` steps.** All reads happen before any write, and the user is created or updated last, so in interactive mode the password is printed straight after the one write that makes it real:
-1. Check the name's syntax (R2's regex and reserved names). In apply mode, read the password from stdin and check it (R14). Load `couchdb.env` (R10), which makes no request. Check the name against `COUCHDB_USER`. Only then `GET /_up`, which must be 200. Every refusal in this step comes before any request to CouchDB.
+1. Check the name's syntax (R2's regex and reserved names). In apply mode, refuse a terminal on stdin, read the first line with `IFS= read -r pw || [ -n "$pw" ]`, and check it under the C locale (R14). Load `couchdb.env` (R10), which makes no request. Check the name against `COUCHDB_USER`. Only then `GET /_up`, which must be 200. Every refusal in this step comes before any request to CouchDB.
 2. `GET /<vault>`: 200 means the database exists (note `doc_count`), 404 means it doesn't. If it exists, `GET /<vault>/_security`.
-3. `GET /_users/org.couchdb.user:<vault>`: 200 means the user exists (note `_rev`), 404 means it doesn't. In apply mode with an existing user, `GET /<vault>` as the user, with the supplied password in the stdin curl config: 200 means it matches, 401 means it differs. Any other status fails (R10).
+3. `GET /_users/org.couchdb.user:<vault>`: 200 means the user exists (note `_rev`), 404 means it doesn't. In apply mode with an existing user, `GET /_session` with Basic auth as the user, with the supplied password in the stdin curl config: 200 means it matches, 401 means it differs. Any other status fails (R10). Unlike a database request, this doesn't depend on the database existing or on `_security`, so it works in the R6 repair and the lost-database cases.
 4. Apply R7 to what steps 2 and 3 read, and refuse on any failure. Decide the writes: create the database if it's missing; write `_security` if the database is new, or if it's the empty default and the user is new or the R6 repair applies; create the user if it's missing; in apply mode, update the password if it differs.
-5. With `--dry-run`, print the writes from step 4 and stop. When the user would be created and stdout isn't a terminal, also print "would refuse: not a terminal".
+5. With `--dry-run`, print the writes from step 4 (including "would update password") and stop with R15's dry-run line. In interactive mode, when the user would be created and stdout isn't a terminal, print "would refuse: not a terminal" and end with `vault add: would refuse`.
 6. In interactive mode, if the user is to be created and stdout isn't a terminal (`[ -t 1 ]` fails), refuse now, before any write (R5).
 7. `PUT /<vault>` if it's missing. 201 or 202 means created. 412 means another writer got there first: re-read `_security` and `doc_count`, and apply R7 again before going on.
 8. `PUT /<vault>/_security` with R3's body, if step 4 decided so. CouchDB accepts a member name whose user doesn't exist yet.
 9. If the user is missing: take the password (generated in interactive mode, supplied in apply mode), `PUT /_users/org.couchdb.user:<vault>` with `{"name","password","roles":[],"type":"user"}`. On 201 or 202, interactive mode prints the join details and the password at once (R4); apply mode prints "user created". A 409 means a race: report the user as present, print no password, and in apply mode fail so the next apply re-checks.
-   In apply mode, if the password differs: `PUT` the same document with its `_rev` and the new password. A 409 means the document changed underneath, so fail rather than retry.
+   In apply mode, if the password differs: `PUT` the same document with its `_rev`, `name`, `type`, `roles: []` and the new password. A 409 means the document changed underneath, so fail rather than retry. Every joined device then has a stale password and must re-enter it; the runbook says so (see Areas of concern).
 10. If no user was created or updated, print "user exists, password unchanged" with the runbook pointer. End with R15's line.
 
 **A seam for 0021.** Each step is its own function (`vault_add_check_*`, `vault_add_write_*`), and the read, decide and write phases are separate. 0021 then adds the mirror, its users and `settings.json` as further check and write steps without reshaping these.
@@ -85,7 +87,9 @@ The JSON parsing that steps 2, 3 and `list` need is deliberately small. Response
 
 **Validation and injection (baseline 3).** The name regex is checked before any URL or JSON is built from it. Because it allows only `[a-z0-9-]`, it needs no URL or JSON escaping. A generated password is alphanumeric. A supplied one may hold any printable character, so it's JSON-escaped (`\` and `"`) for the body, then escaped with `escape` for curl's config syntax. The admin credentials go through `escape` as today.
 
-**Output.** Progress lines go to stdout through `info`, and errors to stderr through `die`. R15's final line is the last thing on stdout. Exit codes: 0 for success, 1 for a failure, 2 for usage or refusal before any write.
+**Output.** Progress lines go to stdout through `info`, and errors to stderr through `die`. R15's final line is the last thing on stdout. Exit codes: 0 for success, 1 for a failure (possibly after a partial write, see R15), 2 for usage or a refusal before any write.
+
+**Keeping the password out of argv and the environment.** It only ever passes through bash builtins (`read`, `printf`) and the stdin curl config. The variable is never exported, and the script never turns on `set -x`.
 
 **Tests (`test/liquid-sync-vault.sh`, run by `sdlc verify`).** These follow `test/liquid-sync-init.sh`:
 - a temp dir under `/tmp` with a guarded cleanup
@@ -116,7 +120,7 @@ No real CouchDB, no running stack, no real env file. The TTY path runs under `sc
   - "not ours": the database exists with `doc_count` 3 and default `_security`, and there's no user
   - "user with role": the user has `roles: ["_admin"]`
   - "412 race": `PUT /notes` answers 412, and the re-read `_security` names `alice`
-- AC7 (0013 R8): case "dry run" (global and per-command): only GETs are logged, the output names each step it would take, and no password appears. Case "dry run, not a terminal": the same with stdout redirected, on a fresh vault. It exits 0 and prints "would refuse: not a terminal".
+- AC7 (0013 R8): case "dry run" (global and per-command): only GETs are logged, the output names each step it would take, and no password appears. Case "dry run, not a terminal": the same with stdout redirected, on a fresh vault. It exits 0, prints "would refuse: not a terminal", and ends with `vault add: would refuse`.
 - AC8 (0013 R9): case "list": the stub's `_all_dbs` returns `_users`, `_replicator`, `notes`, `notes-archive` (members archiver and replicator) and `other` (no members). The output lists only `notes` with its `doc_count`. A database `ghost` whose members are `["ghost"]` but which has no user isn't listed. Case "list empty" prints `no vaults` and exits 0.
 - AC9 (0013 R10, R11): case "errors": a missing `couchdb.env`, `/_up` 401, and a 500 on the user PUT each exit non-zero with a message, and none prints a success line. Case "public URL": with `LIQUID_SYNC_PUBLIC_URL=https://example.invalid` the printed URL is that value.
 - AC10 (0013 R3, R13, local-stack build step): against the local stack, `./liquid-sync vault add sync-check` run in a terminal, then as the member (credentials on stdin):
@@ -126,6 +130,7 @@ No real CouchDB, no running stack, no real env file. The TTY path runs under `sc
   - `GET /_all_dbs` returns 401
   - `GET /_node/_local/_config` returns 401
   - `GET /<another db>` returns 403
+  - `GET /_session` as the member returns 200, and 401 with a wrong password
   - a second `vault add sync-check` makes no changes
   - `vault list` shows `sync-check`
 
@@ -143,11 +148,17 @@ No real CouchDB, no running stack, no real env file. The TTY path runs under `sc
 - AC13 (0013 R5): `git diff main | grep -iE 'password|passphrase|ts\.net|sls-id-v'` shows only placeholder text, variable names and fake test values.
 - AC14 (0013 R14, R15): cases in apply mode (`--password-stdin`, stdout redirected, no `script`):
   - "apply fresh": nothing exists. Three PUTs in AC3's order, and the user body carries the supplied password. No password is on stdout or stderr. The last line is `vault add: changed`.
-  - "apply converged": everything exists, and the stub answers 200 to `GET /notes` as the user. No PUT, and the last line is `vault add: unchanged`.
-  - "apply new password": the stub answers 401 as the user. Exactly one PUT, to the user document with its `_rev`, `roles: []` and the new password. The output says "password updated", and the last line is `vault add: changed`.
-  - "apply bad password": an empty line, 15 characters, or a tab inside each exit 2 with no stub calls.
+  - "apply converged": everything exists, and the stub answers 200 to `GET /_session` as the user. No PUT, and the last line is `vault add: unchanged`.
+  - "apply new password": the stub answers 401 to `/_session` as the user. Exactly one PUT, to the user document with its `_rev`, `roles: []` and the new password. The output says "password updated", and the last line is `vault add: changed`.
+  - "apply bad password": an empty line, 15 bytes, a tab, a trailing CR, DEL, a non-ASCII byte, and a terminal on stdin each exit 2 with no stub calls. Exactly 16 printable bytes pass.
+  - "apply exact line": a password with a leading and a trailing space, sent with no final newline, reaches the stub's body unchanged. A second stdin line is ignored.
+  - "apply repair": the user exists, `_security` is the default, and the password differs. `/_session` gives 401; one PUT goes to `_security` and one to the user, and the last line is `vault add: changed`.
+  - "apply lost database": the user exists and the database is missing. `/_session` gives 200; PUTs go to the database and `_security` only.
+  - "apply lost user": the database holds documents with R3's `_security`, and the user is missing. One PUT, to the user.
+  - "apply create race" and "apply update race": a 409 on the user PUT exits 1, prints no password and no R15 line, and doesn't retry.
+  - "apply extra fields": the password differs and the user document has an extra field. It refuses with exit 2 and makes no PUT.
   - "apply quoting": a password holding `"` and `\` reaches the stub's body as valid JSON that decodes to the same string. It appears in no argv.
-  - "apply dry run": with `--dry-run`, only GETs, and the last line is `vault add: would change` for a differing password.
+  - "apply dry run": with `--dry-run`, only GETs, and the last line is `vault add: would change` for a differing password. In interactive mode, a dry run without a terminal on a fresh vault ends `vault add: would refuse`.
 
 ## Open questions
 - [x] What exactly does LiveSync write when it initialises a database (version document, `_local` milestone, design documents)? Can `vault add` write it with curl at the pinned LiveSync commit, or does it need the pinned LiveSync CLI? — answered from source, not by a run. I read the pinned plugin (`70899e2`, `manifest.json` 1.0.52, `package.json` → `@vrtmrz/livesync-commonlib` 0.7.0) and the commonlib 0.7.0 package source:
