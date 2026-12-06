@@ -2,18 +2,19 @@
 id: 0013
 title: Add liquid-sync vault add and list
 type: feature
-status: planned
+status: building
 risk: low
 tier: full
 priority: P2
 author: Mike Garabedian
 created: 2026-11-26
-branch: 
+branch: work/0013-add-liquid-sync-vault-add-list-and-remove
 pr: 
 source: 0007
 depends: 0012
 milestone: on
 spec_hash: requirements=856af84535c5;acceptance-criteria=f299eb05e6bc;areas-of-concern=2851e27ea9c8
+started: 2026-12-06T15:35:34+00:00
 ---
 # Intent: Add liquid-sync vault add and list
 
