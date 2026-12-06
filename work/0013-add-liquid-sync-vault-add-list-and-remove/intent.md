@@ -2,7 +2,7 @@
 id: 0013
 title: Add liquid-sync vault add and list
 type: feature
-status: specced
+status: planned
 risk: low
 tier: full
 priority: P2
