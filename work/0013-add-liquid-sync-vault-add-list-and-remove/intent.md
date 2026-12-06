@@ -24,7 +24,7 @@ Phase 2: creating a vault on the server is still the hand-run curl steps in `doc
 0003 also found that LiveSync won't sync a fresh database as a member user. The first device has to initialise it with the server admin login and then switch to the member user. So today the admin password ends up on a client.
 
 ## Proposed outcome
-- `./liquid-sync vault add <vault>` creates the vault's database and its member user (no roles, a member of that database only) and sets `_security`. It writes no LiveSync documents: the first device writes LiveSync's bookkeeping as the member when it joins (spec, decided 2026-12-06). Every device joins with the member user, the first one included. The admin login never goes to a client.
+- `./liquid-sync vault add <vault>` creates the vault's database and its member user (no roles, a member of that database only) and sets `_security`. It then sets the vault up for LiveSync with the pinned LiveSync CLI on the host, because the plugin's first-device flow needs the admin (the owner's gate, 2026-12-06; spec reopened). Every device joins an existing setup with the member user, the first one included. The admin login never goes to a client.
 - `vault add` generates the member password and prints it once on the terminal, along with what a device needs to join by hand: the server URL, the database name and the user name. Nothing secret is stored on the host, and the password never appears in logs, argv, the repo or `--dry-run` output.
 - With `--password-stdin`, `vault add` takes the password from the host tool's secret store instead, prints none, and converges the user to it, so an unattended apply can create and maintain vaults (decided 2026-12-06).
 - Run again on an existing vault, `vault add` reports each step as already in place and changes nothing. In particular it doesn't reset the password. `--dry-run` shows what it would do.
@@ -41,7 +41,7 @@ Phase 2: creating a vault on the server is still the hand-run curl steps in `doc
 - Clients are sacred: `vault add` never touches an existing database's documents, and never prints or hands out the admin password.
 - Credentials go to curl on stdin, never in argv (the pattern `init` and the runbook use).
 - Vault names must be valid CouchDB database names, and the user name derives from the vault name. The spec sets the exact rules.
-- E2EE stays on each device: `vault add` doesn't generate, ask for or store the passphrase. 0021 decides how the archiver gets its copy (ADR 0002 D2).
+- E2EE: `vault add` generates the passphrase and the ID key when it sets a vault up, prints them once (or takes them on stdin in apply mode), and stores neither (changed 2026-12-06 when the spec reopened). 0021 decides how the archiver gets its copy (ADR 0002 D2).
 - Tests follow CLAUDE.md: their own temp dir and fake credentials, never the running stack or a real vault.
 - bash, `set -euo pipefail`, shellcheck clean, and `--help` on every subcommand.
 
