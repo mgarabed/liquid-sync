@@ -22,8 +22,14 @@ from: spec.md
 ## Order of work
 Each step leaves `sdlc verify` green. Tests land with the code they prove.
 
+**Local-stack safety.** Steps 1 and 8 cite this; anything that touches a running CouchDB does all of it first:
+- Refuse to go on unless `COUCHDB_URL` is unset or `http://127.0.0.1:5984`, and `podman ps` shows `liquid-sync-couchdb` from this checkout's compose project.
+- Bring the stack up with `./liquid-sync init`. Never point at the production Pi, or at a stack that holds real vaults.
+- Set a `trap` that deletes every throwaway database and user the step creates, so they go even if a probe fails.
+- Admin credentials reach curl on stdin. Use `podman exec` with the container's `$COUCHDB_*` if the secrets hook blocks reading `couchdb.env`.
+
 - [ ] 1. **Shared helpers in `lib/common.sh`, and `init` on them.**
-  - First, settle the one fact the classifier depends on. Against `./liquid-sync init`'s local stack (the safety checks from step 8 apply), `PUT /shape-probe`, then `GET /shape-probe/_security`, then `DELETE /shape-probe`, all as the admin with credentials on stdin. Record CouchDB 3.5's default `_security` body in this plan. If the stack can't run, keep both shapes below and treat step 8 as the rework point.
+  - First, settle the one fact the classifier depends on. Following **Local-stack safety** above (its `trap` deletes `shape-probe`), `PUT /shape-probe`, then `GET /shape-probe/_security`, then `DELETE /shape-probe`, all as the admin with credentials on stdin. Record CouchDB 3.5's default `_security` body in this plan. If the stack can't run, keep both shapes below and treat step 8 as the rework point.
   - `couch_req AUTH_LINE METHOD URL PATH [EXTRA_CONFIG]`:
     - takes the curl `user = "…"` line as an explicit argument, so the admin's line (`$COUCH_AUTH`) or a member's line built inside a function in a `local` variable can be passed without exporting anything. No password ever enters curl's environment.
     - writes `AUTH_LINE`, then `EXTRA_CONFIG` (for example a `data-binary = "…"` line and `header = "Content-Type: application/json"`), to curl with `printf` on `--config -`
@@ -76,7 +82,8 @@ Each step leaves `sdlc verify` green. Tests land with the code they prove.
   - Cases:
     - "fresh add" under `script(1)`. A helper `in_tty CMD…` runs `bash -c 'exec "$@" 2>"$ERR"' _ CMD…` inside the pty, so stderr goes to its own file and "nothing on stderr" can still be checked.
       - Darwin: `script -q /dev/null …`. Elsewhere: util-linux's `script -qec "$(printf '%q ' …)" /dev/null`.
-      - `script`'s stdin is a pipe held open (`{ sleep 1; } | script …`), so a non-tty stdin under CI doesn't end the child early or lose output.
+      - `script`'s stdin must not hit EOF before the command ends. Feed it from a FIFO that the test holds open (`exec 9>fifo`) and closes only after `script` exits (`script … <fifo & wait $!; exec 9>&-`), so a slow runner can't truncate output.
+      - While writing this step, run the case once on macOS and once under util-linux (in a container). If macOS's `script` rejects a FIFO stdin, run it with the test's inherited stdin instead. If neither works, the test fails with a clear message: no Python `pty` fallback without an ADR.
       - The output has `\r` stripped.
       - If `script` is missing, or is a variant without these options (busybox), the test fails, naming the need for BSD or util-linux `script`.
     - "no secrets in argv or stderr", "not a terminal", "re-run", "repair", the AC6 "412 race", "errors" and "public URL".
@@ -102,12 +109,11 @@ Each step leaves `sdlc verify` green. Tests land with the code they prove.
   - Update README's CLI block.
   - Check: placeholders only (`<tailnet>`, `<password>`), no machine names.
 - [ ] 8. **Local-stack check (0013 AC10).**
-  - Safety first: refuse to go on unless `COUCHDB_URL` is unset or `http://127.0.0.1:5984`, and `podman ps` shows `liquid-sync-couchdb` from this checkout's compose project. Then run `./liquid-sync init`. Never point this at the production Pi or a stack that holds real vaults.
-  - A `trap` runs the teardown even if a probe fails.
+  - Follow **Local-stack safety** above. Its `trap` covers both throwaway vaults.
   - Generate a throwaway password into a shell variable, never printed, and run `printf '%s\n' "$pw" | ./liquid-sync vault add sync-check --password-stdin`. The build runs without a terminal, so apply mode is the way in. Interactive mode's terminal output is covered by AC3 and by the owner's `vault add` in step 9.
   - Create a second throwaway vault, `sync-check-2`, the same way, for the "another database" probe (403). Run AC10's probes as the member with credentials on stdin, then a second `vault add` (`unchanged`), `vault list`, and `vault add sync-check --dry-run`.
   - Record the statuses in the PR. Confirm the default `_security` shape that step 1's `security_class` assumes, and fix the classifier and its test if CouchDB 3.5 differs.
-  - Tear down both vaults (databases and users) with the admin curl steps, getting the admin credentials through `podman exec` and the container's `$COUCHDB_*` if the secrets hook blocks `couchdb.env`.
+  - Tear down both vaults (databases and users) with the admin curl steps.
 - [ ] 9. **Owner's gate (0013 AC11). Pause here.**
   - The owner runs `./liquid-sync vault add <fixture vault>` in their own terminal, against the local stack or the production Pi, then follows `docs/runbooks/add-device.md` with a fixture copy that has notes.
   - The owner ticks every onboarding step pass or fail, as the member.
