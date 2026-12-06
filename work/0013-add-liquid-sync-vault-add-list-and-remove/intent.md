@@ -29,7 +29,7 @@ Phase 2: creating a vault on the server is still the hand-run curl steps in `doc
 - With `--password-stdin`, `vault add` takes the password from the host tool's secret store instead, prints none, and converges the user to it, so an unattended apply can create and maintain vaults (decided 2026-12-06).
 - Run again on an existing vault, `vault add` reports each step as already in place and changes nothing. In particular it doesn't reset the password. `--dry-run` shows what it would do.
 - `./liquid-sync vault list` shows the vaults: the databases that have a liquid-sync member user, with document counts. No secrets.
-- A device joins by hand with those details plus the passphrase and ID recovery code `vault add` printed (changed 2026-12-06), and syncs both ways with a device that's already joined. The joining steps go in a runbook.
+- A device joins by hand with those details plus the passphrase `vault add` printed; the first device generates the ID key and later devices import its recovery code (changed 2026-12-06), and syncs both ways with a device that's already joined. The joining steps go in a runbook.
 - The code is shaped so 0021 can add the archive mirror, the replicator and archiver users, and the CLI's `settings.json` to `vault add` without a rewrite.
 
 ## Affected users and systems
@@ -41,7 +41,7 @@ Phase 2: creating a vault on the server is still the hand-run curl steps in `doc
 - Clients are sacred: `vault add` never touches an existing database's documents, and never prints or hands out the admin password.
 - Credentials go to curl on stdin, never in argv (the pattern `init` and the runbook use).
 - Vault names must be valid CouchDB database names, and the user name derives from the vault name. The spec sets the exact rules.
-- E2EE: `vault add` generates the passphrase and the ID key when it sets a vault up, prints them once (or takes them on stdin in apply mode), and stores neither (changed 2026-12-06 when the spec reopened). 0021 decides how the archiver gets its copy (ADR 0002 D2).
+- E2EE: `vault add` generates the passphrase when it sets a vault up, prints it once (or takes it on stdin in apply mode), and stores it nowhere; the first device generates the ID key (changed 2026-12-06 when the spec reopened). 0021 decides how the archiver gets its copy (ADR 0002 D2).
 - Tests follow CLAUDE.md: their own temp dir and fake credentials, never the running stack or a real vault.
 - bash, `set -euo pipefail`, shellcheck clean, and `--help` on every subcommand.
 
