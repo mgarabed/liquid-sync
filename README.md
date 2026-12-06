@@ -70,10 +70,13 @@ All operations go through one bootstrap script. `init`, `vault add` and
 ./liquid-sync init                 # available: create couchdb.env if missing, start the
                                    # stack, wait for CouchDB, check its config for drift
 ./liquid-sync vault add <name>     # available: create the vault's database and its own
-                                   # user, printing a new password once (own terminal only)
+                                   # user, and set it up for LiveSync (needs podman),
+                                   # printing a new password and passphrase once (own
+                                   # terminal only)
 ./liquid-sync vault add <name> --password-stdin
-                                   # available: the same with a password from stdin, which
-                                   # it prints nowhere; sets it if the user's differs
+                                   # available: the same with the password (line 1) and,
+                                   # for a setup, the passphrase (line 2) from stdin,
+                                   # printing neither; sets the password if it differs
 ./liquid-sync vault list           # available: list vaults and their document counts
 ./liquid-sync setup-uri <vault>    # print setup URI / QR code for a device
 ./liquid-sync migrate in <vault>   # guided import from Obsidian Sync / iCloud / git / folder

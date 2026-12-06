@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Tests for `./liquid-sync vault add` and `vault list` (0013 AC1-AC9, AC14).
+# Tests for `./liquid-sync vault add` and `vault list` (0013 AC1-AC9, AC14,
+# AC16).
 # A stub podman stands in for the LiveSync CLI containers: it proves the
 # order, argv, environment, modes and cleanup, not LiveSync's behaviour.
 # Each case runs a fresh copy of the scripts in a temp dir, with a fake
@@ -891,5 +892,18 @@ if [ "$rc" -eq 0 ] && [ -z "$(puts)" ] && grep -q '^vault add: would refuse: .*g
 else
   fail "AC7 dry run, refusal" "rc=$rc, output: $(cat "$T/out")"
 fi
+
+# 0013 AC16: the runbooks say how to join a vault vault add set up.
+docs_ok=1
+# shellcheck disable=SC2016 # a literal command line in the runbook
+teardown='as_admin -X DELETE "$COUCH/<vault>"'
+dev="$here/docs/runbooks/add-device.md"
+for phrase in "joining an existing setup" "Generate a random ID key" "recovery code" \
+              "--password-stdin" "Removing a test vault" "$teardown"; do
+  grep -qF -- "$phrase" "$dev" || { fail "AC16 runbooks" "add-device.md lacks: $phrase"; docs_ok=0; }
+done
+grep -q 'Never.*Overwrite' "$dev" || { fail "AC16 runbooks" "add-device.md doesn't say Never ... Overwrite"; docs_ok=0; }
+grep -q 'vault add' "$here/docs/runbooks/local-sync-test.md" || { fail "AC16 runbooks" "local-sync-test.md doesn't use vault add"; docs_ok=0; }
+[ "$docs_ok" -eq 0 ] || ok "AC16 runbooks"
 
 exit "$failed"

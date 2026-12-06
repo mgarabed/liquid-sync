@@ -33,6 +33,7 @@ COUCH=http://127.0.0.1:5984
 read -rp 'CouchDB admin user: ' ADMIN_USER
 read -rsp 'CouchDB admin password (COUCHDB_PASSWORD in couchdb.env): ' ADMIN_PASS; echo
 read -rsp 'New password for livesync-test: ' TEST_PASS; echo
+read -rsp 'New E2EE passphrase for livesync-test: ' TEST_PHRASE; echo
 ```
 
 Against a host over HTTPS, use [its credentials block](#credentials-on-the-mac)
@@ -46,14 +47,18 @@ as_admin()  { printf 'user = "%s:%s"\n' "$ADMIN_USER" "$ADMIN_PASS" | curl -sS -
 as_tester() { printf 'user = "livesync-test:%s"\n' "$TEST_PASS" | curl -sS --config - -w '\nHTTP %{http_code}\n' "$@"; }
 ```
 
-Then create the database, the user, and the database's member list with
-`vault add`. It reads `couchdb.env` itself and takes the test user's password
-on stdin, so nothing secret is printed or in argv. Run it again and it reports
-each part as in place.
+Then create the database, the user, and the database's member list, and set
+it up for LiveSync, with `vault add`. It reads `couchdb.env` itself and takes
+the test user's password and the E2EE passphrase on stdin, so nothing secret
+is printed or in argv. Run it again and it reports each part as in place.
 
 ```bash
-printf '%s\n' "$TEST_PASS" | ./liquid-sync vault add livesync-test --password-stdin
+printf '%s\n%s\n' "$TEST_PASS" "$TEST_PHRASE" | ./liquid-sync vault add livesync-test --password-stdin
 ```
+
+The manual checklist below overwrites the server as the admin (step 7), which
+replaces that setup with the device's own; that's the point of this config
+test, and why it isn't how a real vault joins.
 
 `vault add` reads `couchdb.env` from its own checkout. A host installed by hand
 keeps its `couchdb.env` beside the quadlets and has no checkout, so against a
@@ -191,7 +196,7 @@ as_admin -X DELETE "$COUCH/livesync-test"
 as_admin -X DELETE "$COUCH/other-test"
 rev=$(as_admin "$COUCH/_users/org.couchdb.user:livesync-test" | sed -n 's/.*"_rev":"\([^"]*\)".*/\1/p')
 as_admin -X DELETE "$COUCH/_users/org.couchdb.user:livesync-test?rev=$rev"
-unset ADMIN_PASS TEST_PASS COUCHDB_PASSWORD COUCHDB_USER
+unset ADMIN_PASS TEST_PASS TEST_PHRASE COUCHDB_PASSWORD COUCHDB_USER
 ```
 
 Then close the vault in Obsidian and delete its copy. Or drop everything at
@@ -222,6 +227,7 @@ export COUCHDB_USER=admin COUCHDB_PASSWORD="$(ssh <host> "sed -n 's/^COUCHDB_PAS
 COUCH=https://liquid-sync.<tailnet>.ts.net
 ADMIN_USER=$COUCHDB_USER; ADMIN_PASS=$COUCHDB_PASSWORD
 read -rsp 'New password for livesync-test: ' TEST_PASS; echo
+read -rsp 'New E2EE passphrase for livesync-test: ' TEST_PHRASE; echo
 ```
 
 Then paste the [Helpers](#helpers) block. Skip Setup's credentials block,
