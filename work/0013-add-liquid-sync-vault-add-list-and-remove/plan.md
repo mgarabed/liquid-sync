@@ -130,6 +130,7 @@ Each step leaves `sdlc verify` green. Tests land with the code they prove.
   - The owner ticks every onboarding step pass or fail, as the member.
   - If any admin-only prompt appears, stop. The spec's fallback reopens 0013 and isn't built here.
   - The owner pastes the ticked checklist into the PR, with no secrets.
+  - **Result (2026-12-06, the production Pi, LiveSync 1.0.54 from the community store, a fixture copy on the Mac): failed at `add-device.md` step 8, so 0013 reopens per the spec's fallback.** Steps 4 to 7 passed as the vault's user: the remote was reachable, and LiveSync created and stored its sync parameters as the member. It then reported `milestone-missing`, and the first-device flow offered no way on except overwriting the server from the local files (behind confirm checkboxes). The owner confirmed it. LiveSync reset its local database, scanned the 7 fixture files, then ran `Remote Database Destroy` and got `401 You are not a server admin`: "Error during vault initialisation process." Nothing was lost. The member couldn't destroy the database, which kept its `_security`, and the files on the Mac were untouched. `vault list` showed `fixture-test` with 1 document (likely LiveSync's version document) and no notes uploaded. The iPhone steps weren't reached. `fixture-test` stays on the Pi for the redesign.
 - [ ] 10. **Finish.** Run `sdlc verify` (must end `verify: PASS`) and AC13's grep over `git diff main`, and record both in the PR.
 
 ## Risks
