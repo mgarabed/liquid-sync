@@ -7,19 +7,20 @@ from: intent.md
 # Spec: Add liquid-sync vault add and list
 
 ## Areas of concern
-- [ ] **This departs from the accepted intent: `vault add` writes no LiveSync documents.** The intent says `vault add` "does LiveSync's database initialisation as the server admin". But LiveSync 1.0.52 (the pinned commit's `manifest.json`) keeps nothing in the remote database that a member can't write itself (see Open questions, answered from source). The milestone (`_local/obsydian_livesync_milestone`), the security seed (`_local/obsidian_livesync_sync_parameters`) and the version document (`obsydian_livesync_version`) are all created lazily by the first client that connects. A member can write `_local` and ordinary documents, as 0003 saw (201s).
+- [x] **This departs from the accepted intent: `vault add` writes no LiveSync documents.** The intent says `vault add` "does LiveSync's database initialisation as the server admin". But LiveSync 1.0.52 (the pinned commit's `manifest.json`) keeps nothing in the remote database that a member can't write itself (see Open questions, answered from source). The milestone (`_local/obsydian_livesync_milestone`), the security seed (`_local/obsidian_livesync_sync_parameters`) and the version document (`obsydian_livesync_version`) are all created lazily by the first client that connects. A member can write `_local` and ordinary documents, as 0003 saw (201s).
 
   0003 hit only two admin-only steps, and neither is a document write:
   - **Check server requirements** reads `/_node/_local/_config`.
   - **Overwrite Server** and **Rebuild** run `tryResetRemoteDatabase`, which destroys the database and recreates it. The recreated database has admin-only `_security`.
 
-  Pre-written documents can't remove either step, and writing LiveSync's internal documents from bash would mean owning a format its author changes often (ADR 0002's reason against option (c)). What the intent wanted still holds: every device, the first included, joins as the member user, and the admin login never reaches a client. The way there changes. `vault add` creates the database, the user and `_security`, and nothing else. The first device joins an empty database through the same "join an existing setup, fetch from remote" path the iPhone used in 0005, and never presses Overwrite, Rebuild or Check server requirements. — **Proposed:** accept this change. The intent's "initialisation" line gets updated to say that `vault add` prepares the database and the first client initialises it as a member.
-- [ ] **Unproven: the plugin's first-device flow on an empty database.** The source shows the document writes work as a member. It can't show whether the onboarding UI lets the first device finish without Overwrite or Rebuild on a database with no milestone yet. 0005's phone joined a database the Mac had already filled. — **Proposed:** an owner's manual gate in the build, like 0003 step 7, on fixture vaults only (AC11). If the UI asks for anything admin-only as a member (Overwrite, Rebuild, a server check, or a "Create or connect to database" step that fails without admin rights), the fallback keeps the admin off clients: the host initialises the database as the admin with the pinned LiveSync CLI from 0019, then `vault add` re-applies `_security`. That fallback reopens this spec rather than being built quietly.
-- [ ] **The first device must start from an empty vault.** A device with existing notes that joins and fetches from an empty remote is a "clients are sacred" risk: what LiveSync does with the local files then isn't established. — **Proposed:** the join runbook says every device, the first included, starts with a new empty vault, and you add notes after joining. Bringing an existing vault in is Phase 4's `migrate in`, which takes a backup first. M1's wording ("creates a vault a new device can join") needs only the empty case.
-- [ ] **New permissions (baseline 7).** Each vault gets one CouchDB user, `org.couchdb.user:<vault>`, with `roles: []`. It's not a server admin, and its only grant is `members.names: ["<vault>"]` on its own database. It can read and write documents there. It can't write design documents, read other databases, list databases or read the server config. `vault add` itself uses the server admin from `couchdb.env`, which it already needs to create databases. — **Proposed:** accept. AC10 proves the confinement against a local stack.
-- [ ] **The password is printed, so the terminal is the only safe place for it.** "Print once, store nothing" leaks if stdout is captured: a pipe, a file, the journal, or a command run through Claude Code's `!` prefix (its output goes into the conversation). — **Proposed:** `vault add` prints the password only when stdout is a terminal. If stdout isn't a terminal and a password would be generated, it refuses before changing anything. Nothing is ever printed to stderr, logs or `--dry-run` output. The user-facing doc says to run `vault add` in your own terminal, never through an agent.
-- [ ] **A lost or unshown password has no command to fix it.** Nothing is stored, so if the run dies after the user is created and before the password is shown (a narrow window), or the owner loses it, a re-run reports the user as present and doesn't reset it (the intent says re-runs change nothing). — **Proposed:** the runbook documents the admin step that sets a new password (one curl PUT, credentials on stdin). A `vault reset-password` command is a follow-up item, not this one.
-- [ ] **The ID key is a second secret a joining device needs.** With E2EE and Obfuscate Properties on, the first device generates an ID key. Every later device needs its recovery code (`sls-id-v…`), or sync fails with "The remote document IDs do not match the configured ID key" (0005). `vault add` can't provide it: the key is generated on a client. — **Proposed:** the join runbook carries 0005's recovery-code steps for the second and later devices. 0014's setup URI removes this step at M2.
+  Pre-written documents can't remove either step, and writing LiveSync's internal documents from bash would mean owning a format its author changes often (ADR 0002's reason against option (c)). What the intent wanted still holds: every device, the first included, joins as the member user, and the admin login never reaches a client. The way there changes. `vault add` creates the database, the user and `_security`, and nothing else. The first device joins the empty database as the member, writes LiveSync's bookkeeping and uploads its notes, and never presses Overwrite, Rebuild or Check server requirements. — **decided (owner, 2026-12-06):** accept this change. The intent's "initialisation" line is corrected to match. Pre-writing documents was rejected, and so was having the host initialise with the LiveSync CLI from the start: that would choose E2EE settings centrally and need the passphrase on the host. It stays as the fallback only.
+- [x] **Unproven: the plugin's first-device flow on an empty database.** The source shows the document writes work as a member. It can't show whether the onboarding UI lets the first device, with notes, join and upload without Overwrite or Rebuild on a database with no milestone yet. 0003 and 0005 proved a first device with notes, but only through Overwrite as the admin, and both of LiveSync's rebuild paths destroy the database. — **decided (owner, 2026-12-06):** an owner's manual gate in the build, like 0003 step 7, on fixture vaults only (AC11). If the UI asks for anything admin-only as a member (Overwrite, Rebuild, a server check, or a "Create or connect to database" step that fails without admin rights), the fallback keeps the admin off clients: the host initialises the database as the admin with the pinned LiveSync CLI from 0019, then `vault add` re-applies `_security`. That fallback reopens this spec rather than being built quietly.
+- [x] **The first device may bring notes.** What LiveSync does with a first device's local notes when it joins an empty remote as a member isn't established. — **decided (owner, 2026-12-06):** don't require an empty first device. AC11 proves a first device with fixture notes joining as the member and uploading them, and a failure there is the fallback's trigger. Later devices still start from a new empty vault and fetch. The runbook says to test with a fixture copy and never a real vault: bringing in a real vault with backup and verification is still Phase 4's `migrate in`.
+- [x] **New permissions (baseline 7).** Each vault gets one CouchDB user, `org.couchdb.user:<vault>`, with `roles: []`. It's not a server admin, and its only grant is `members.names: ["<vault>"]` on its own database. It can read and write documents there. It can't write design documents, read other databases, list databases or read the server config. `vault add` itself uses the server admin from `couchdb.env`, which it already needs to create databases. — **decided (owner, 2026-12-06):** accept. AC10 proves the confinement against a local stack.
+- [x] **The password is printed, so the terminal is the only safe place for it.** "Print once, store nothing" leaks if stdout is captured: a pipe, a file, the journal, or a command run through Claude Code's `!` prefix (its output goes into the conversation). — **decided (owner, 2026-12-06):** two modes. Interactive (the default) generates the password and prints it only when stdout is a terminal, refusing otherwise before any change. Apply mode (`--password-stdin`, R14) takes the password from the host tool's secret store on stdin and prints none, so an unattended apply can create and maintain vaults. Nothing is ever printed to stderr, logs or `--dry-run` output. The user-facing doc says to run interactive `vault add` in your own terminal, never through an agent.
+- [x] **A lost or unshown password.** Nothing is stored, so if an interactive run dies after the user is created and before the password is shown (a narrow window), or the owner loses it, an interactive re-run reports the user as present and doesn't reset it. — **decided (owner, 2026-12-06):** apply mode covers it. `vault add <vault> --password-stdin` with a new password converges the user to that password (R14). No separate reset command is needed.
+- [x] **The ID key is a second secret a joining device needs.** With E2EE and Obfuscate Properties on, the first device generates an ID key. Every later device needs its recovery code (`sls-id-v…`), or sync fails with "The remote document IDs do not match the configured ID key" (0005). `vault add` can't provide it: the key is generated on a client. — **decided (owner, 2026-12-06):** the join runbook carries 0005's recovery-code steps for the second and later devices. 0014's setup URI removes this step at M2.
+- [x] **Apply mode puts the vault's password in the host tool's secret store.** That's a second copy of a client credential outside your password manager, which ADR 0002 already accepts for the archiver's secrets on the host. The password reaches `vault add` on stdin only, never in argv or the environment, and `vault add` never echoes it. — decided (owner, 2026-12-06): apply support is in this item. The host tool's side (where it keeps the secret, how it calls `vault add`) is the host tool's work, not this repo's.
 - [x] **Builds on merged work only.** 0012 (the CLI, `lib/common.sh`, the stubbed-podman test pattern) is merged. 0003's runbook flow and 0005's phone join are the source for the procedures. 0021 later extends `vault add` with the archive mirror and its users. It depends on this item, not the reverse, so no `sdlc dep` is needed here.
 
 ## Requirements
@@ -29,9 +30,9 @@ from: intent.md
   - `archiver` and `replicator`
   - any name ending in `-archive`, `-archiver` or `-replicator`, reserved for 0021's mirrors and users
 - R3: `vault add <vault>` leaves CouchDB with a database named `<vault>`, a user `org.couchdb.user:<vault>` with `type: user` and `roles: []`, and the database's `_security` set to `{"admins":{"names":[],"roles":[]},"members":{"names":["<vault>"],"roles":[]}}`. It writes no other document.
-- R4: When `vault add` creates the user, it generates a random 32-character alphanumeric password from `/dev/urandom`, the way `init` does, so it can be typed. It prints the password once on stdout together with what a device needs to join by hand: the server URL, the database name, the user name, and a pointer to the join runbook. It stores the password nowhere.
-- R5: The password never appears in argv, on stderr, in `--dry-run` output, in a file, or in a log. When stdout isn't a terminal and the user doesn't exist yet, `vault add` refuses with a non-zero exit and an explanation, before any write.
-- R6: `vault add` is idempotent. On a vault that's already complete it makes no writes, reports each part as already in place, generates and prints no password, and exits 0. It repairs exactly one case: the user exists with no roles, and the database's `_security` is the empty admin-only default, which is what a client's Overwrite Server leaves. It rewrites `_security` to R3's and says so.
+- R4: In interactive mode, when `vault add` creates the user, it generates a random 32-character alphanumeric password from `/dev/urandom`, the way `init` does, so it can be typed. It prints the password once on stdout together with what a device needs to join by hand: the server URL, the database name, the user name, and a pointer to the join runbook. It stores the password nowhere.
+- R5: The password, generated or supplied, never appears in argv, the environment, stdout in apply mode, stderr, `--dry-run` output, a file, or a log. In interactive mode, when stdout isn't a terminal and the user doesn't exist yet, `vault add` refuses with a non-zero exit and an explanation, before any write.
+- R6: `vault add` is idempotent in both modes. On a vault that's already complete (in apply mode, including the user's password already matching the supplied one) it makes no writes, reports each part as already in place, prints no password, and exits 0. Interactive mode never changes an existing user's password. It repairs exactly one case: the user exists with no roles, and the database's `_security` is the empty admin-only default, which is what a client's Overwrite Server leaves. It rewrites `_security` to R3's and says so.
 - R7: `vault add` never changes something it doesn't own. It refuses, with no writes and a non-zero exit, when any of these hold:
   - the database's `_security` is neither R3's exactly nor the empty default (any other name or any role, in members or admins, including `admins.names: ["<vault>"]`)
   - the database exists, the user doesn't, and the database holds any documents (`doc_count` > 0). A database it never created isn't adopted.
@@ -39,17 +40,19 @@ from: intent.md
   - `PUT /<vault>` answers 412 (another writer created it in the meantime) and a fresh read of `_security` fails these checks
 
   It never reads, changes or deletes the database's documents.
-- R8: `--dry-run` (global or after `vault add`) does only reads. It prints each step it would take, generates no password, and doesn't need a terminal. Where a real run would refuse because stdout isn't a terminal, it prints that as a step.
+- R8: `--dry-run` (global or after `vault add`) does only reads. It prints each step it would take, generates no password, and doesn't need a terminal. Where a real run would refuse because stdout isn't a terminal, it prints that as a step. With `--password-stdin` it reads the password and reports whether it would update it.
 - R9: `vault list` prints one line per vault: the name and its document count. A database counts as a vault when its `_security.members.names` is exactly `["<db name>"]` and the user `org.couchdb.user:<db name>` exists with no roles. System databases (`_users`, `_replicator`) and anything else are left out. With no vaults it prints a one-line note and exits 0. It prints no secrets.
 - R10: Both subcommands read the admin credentials from `couchdb.env` the way `init` does (`COUCHDB_URL`, default `http://127.0.0.1:5984`), and pass them to curl on stdin. They fail with a clear message, and exit non-zero, when `couchdb.env` is missing, CouchDB can't be reached or refuses the admin login, or any CouchDB call returns an unexpected status. A failed request is never reported as success.
 - R11: The server URL that `vault add` prints is `LIQUID_SYNC_PUBLIC_URL` if it's set, else `COUCHDB_URL`'s value. `couchdb.env.example` doesn't change; `--help` documents the variable.
 - R12: `docs/runbooks/add-device.md` (new) covers joining a device by hand to a vault made by `vault add`:
-  - the first device: a new empty vault, E2EE on, join an existing setup, fetch from remote; never Overwrite, Rebuild or Check server requirements
-  - later devices: the same steps, plus importing the ID-key recovery code
-  - the admin step to set a new password
+  - the first device: E2EE on, the member login, never Overwrite, Rebuild or Check server requirements; with notes only from a fixture copy until `migrate in` exists
+  - later devices: a new empty vault, join an existing setup, fetch from remote, and import the ID-key recovery code
+  - setting a new password: `vault add <vault> --password-stdin`
 
   `docs/runbooks/local-sync-test.md`'s database and user setup points to `vault add` instead of its curl steps. README lists the commands.
 - R13: A device joined by hand per R12, with the member login only, syncs edits both ways with another joined device. The admin login is never entered on a client.
+- R14: `vault add <vault> --password-stdin` (apply mode) reads the password from the first line of stdin. It refuses, before any request, a password shorter than 16 characters or containing a control character. It needs no terminal and prints no password. It makes CouchDB match the declared state: it creates whatever R3 lists that's missing, with the supplied password. When the user exists, it checks the supplied password by authenticating as the user. If that fails with 401, it sets the user's password to the supplied one, keeping `roles: []`, and says "password updated". All of R2, R6 and R7 apply unchanged.
+- R15: Every `vault add` run that exits 0 ends with exactly one line, `vault add: changed` or `vault add: unchanged`, so an apply can report changed or ok without parsing the rest. A dry run ends with `vault add: would change` or `vault add: unchanged`.
 
 ## Design
 **CLI shape.** `liquid-sync`'s `main` gains a `vault` case that dispatches to `cmd_vault` with `add`, `list` and `--help`, in the style of `cmd_init`'s argument loop. Help texts are heredocs like `usage_init`. The existing global `--dry-run` sets `dry_run=1`, and `vault add` also accepts `--dry-run` after its name.
@@ -59,17 +62,20 @@ from: intent.md
 - A request body that holds the password goes in the same stdin config as a `data-binary = "…"` line, escaped with the existing `escape` helper. That's the runbook's pattern, so the password is never in argv. Every request with a JSON body sends `Content-Type: application/json`; CouchDB answers 415 without it, and the test stub rejects a body without it.
 - The admin-credential loading and wait that `cmd_init` does in step 3 moves into a helper both commands use, minus the wait. `vault` commands do one `/_up` check and fail at once if it isn't 200.
 
-**`vault add <vault>` steps.** All reads happen before any write, and the user is created last, so the password is printed straight after the one write that makes it real:
-1. Check the name's syntax (R2's regex and reserved names). Load `couchdb.env` (R10), which makes no request. Check the name against `COUCHDB_USER`. Only then `GET /_up`, which must be 200. Every refusal in this step comes before any request to CouchDB.
+**Two modes.** Interactive (the default) generates the password and shows it once on a terminal. Apply (`--password-stdin`) reads it from stdin, which is the host tool's secret store, and shows nothing. The steps are the same; the mode changes only steps 3, 6, 9 and 10.
+
+**`vault add <vault>` steps.** All reads happen before any write, and the user is created or updated last, so in interactive mode the password is printed straight after the one write that makes it real:
+1. Check the name's syntax (R2's regex and reserved names). In apply mode, read the password from stdin and check it (R14). Load `couchdb.env` (R10), which makes no request. Check the name against `COUCHDB_USER`. Only then `GET /_up`, which must be 200. Every refusal in this step comes before any request to CouchDB.
 2. `GET /<vault>`: 200 means the database exists (note `doc_count`), 404 means it doesn't. If it exists, `GET /<vault>/_security`.
-3. `GET /_users/org.couchdb.user:<vault>`: 200 means the user exists, 404 means it doesn't.
-4. Apply R7 to what steps 2 and 3 read, and refuse on any failure. Decide the writes: create the database if it's missing; write `_security` if the database is new, or if it's the empty default and the user is new or the R6 repair applies; create the user if it's missing.
+3. `GET /_users/org.couchdb.user:<vault>`: 200 means the user exists (note `_rev`), 404 means it doesn't. In apply mode with an existing user, `GET /<vault>` as the user, with the supplied password in the stdin curl config: 200 means it matches, 401 means it differs. Any other status fails (R10).
+4. Apply R7 to what steps 2 and 3 read, and refuse on any failure. Decide the writes: create the database if it's missing; write `_security` if the database is new, or if it's the empty default and the user is new or the R6 repair applies; create the user if it's missing; in apply mode, update the password if it differs.
 5. With `--dry-run`, print the writes from step 4 and stop. When the user would be created and stdout isn't a terminal, also print "would refuse: not a terminal".
-6. If the user is to be created and stdout isn't a terminal (`[ -t 1 ]` fails), refuse now, before any write (R5).
+6. In interactive mode, if the user is to be created and stdout isn't a terminal (`[ -t 1 ]` fails), refuse now, before any write (R5).
 7. `PUT /<vault>` if it's missing. 201 or 202 means created. 412 means another writer got there first: re-read `_security` and `doc_count`, and apply R7 again before going on.
 8. `PUT /<vault>/_security` with R3's body, if step 4 decided so. CouchDB accepts a member name whose user doesn't exist yet.
-9. If the user is missing: generate the password, `PUT /_users/org.couchdb.user:<vault>` with `{"name","password","roles":[],"type":"user"}`, and on 201 or 202 print the join details and the password at once (R4). A 409 means a race: report the user as present, and print no password.
-10. If no user was created, print "user exists, password unchanged" with the runbook pointer.
+9. If the user is missing: take the password (generated in interactive mode, supplied in apply mode), `PUT /_users/org.couchdb.user:<vault>` with `{"name","password","roles":[],"type":"user"}`. On 201 or 202, interactive mode prints the join details and the password at once (R4); apply mode prints "user created". A 409 means a race: report the user as present, print no password, and in apply mode fail so the next apply re-checks.
+   In apply mode, if the password differs: `PUT` the same document with its `_rev` and the new password. A 409 means the document changed underneath, so fail rather than retry.
+10. If no user was created or updated, print "user exists, password unchanged" with the runbook pointer. End with R15's line.
 
 **A seam for 0021.** Each step is its own function (`vault_add_check_*`, `vault_add_write_*`), and the read, decide and write phases are separate. 0021 then adds the mirror, its users and `settings.json` as further check and write steps without reshaping these.
 
@@ -77,9 +83,9 @@ The JSON parsing that steps 2, 3 and `list` need is deliberately small. Response
 
 **`vault list`.** `GET /_all_dbs`, skip names starting with `_`. For each remaining name, `GET /<db>/_security`, and keep it when the members' names are exactly `["<db>"]` and `GET /_users/org.couchdb.user:<db>` shows a user with no roles. Then `GET /<db>` for `doc_count`. Print `name<TAB>docs` lines with a header, or `no vaults` when there are none. It's one request per database, which is fine at personal scale.
 
-**Validation and injection (baseline 3).** The name regex is checked before any URL or JSON is built from it. Because it allows only `[a-z0-9-]`, it needs no URL or JSON escaping. The password is alphanumeric. The admin credentials go through `escape` as today.
+**Validation and injection (baseline 3).** The name regex is checked before any URL or JSON is built from it. Because it allows only `[a-z0-9-]`, it needs no URL or JSON escaping. A generated password is alphanumeric. A supplied one may hold any printable character, so it's JSON-escaped (`\` and `"`) for the body, then escaped with `escape` for curl's config syntax. The admin credentials go through `escape` as today.
 
-**Output.** Progress lines go to stdout through `info`, and errors to stderr through `die`. Exit codes: 0 for success, 1 for a failure, 2 for usage or refusal before any write.
+**Output.** Progress lines go to stdout through `info`, and errors to stderr through `die`. R15's final line is the last thing on stdout. Exit codes: 0 for success, 1 for a failure, 2 for usage or refusal before any write.
 
 **Tests (`test/liquid-sync-vault.sh`, run by `sdlc verify`).** These follow `test/liquid-sync-init.sh`:
 - a temp dir under `/tmp` with a guarded cleanup
@@ -102,7 +108,7 @@ No real CouchDB, no running stack, no real env file. The TTY path runs under `sc
   - the writes are, in order, `PUT /notes`, `PUT /notes/_security` with R3's body, and `PUT /_users/org.couchdb.user:notes` with `roles:[]` and `type:user`, each with a JSON content type where it has a body
   - stdout holds the URL, `notes`, the user name and a 32-character alphanumeric password
 - AC4 (0013 R5): case "no secrets in argv or stderr": the generated password and the fake admin password appear in no logged argv and not in stderr. Case "not a terminal": with stdout redirected and no user, it exits non-zero, the stub log shows no PUT, and no password appears anywhere.
-- AC5 (0013 R6): case "re-run": the stub says all three parts exist and match. There is no PUT, the output says each part is in place and "password unchanged", no password is printed, and it exits 0. Case "repair": the database and user exist but `_security` is the admin-only default. Exactly one PUT is made, to `/_security`, and the output says so.
+- AC5 (0013 R6, R15): case "re-run": the stub says all three parts exist and match. There is no PUT, the output says each part is in place and "password unchanged", no password is printed, the last line is `vault add: unchanged`, and it exits 0. Case "repair": the database and user exist but `_security` is the admin-only default. Exactly one PUT is made, to `/_security`, and the output says so.
 - AC6 (0013 R7): each of these cases refuses, makes no PUT, and exits non-zero:
   - "foreign member": `_security` names member `alice`
   - "role grant": `_security` has `members.roles: ["staff"]`
@@ -125,9 +131,9 @@ No real CouchDB, no running stack, no real env file. The TTY path runs under `sc
 
   The results go in the PR, with no credentials.
 - AC11 (0013 R12, R13, owner's gate): following `docs/runbooks/add-device.md` on fixture vaults only, after a fresh `vault add`:
-  - the first device (Mac) joins as the member with a new empty vault, without Overwrite, Rebuild or Check server requirements
+  - the first device (Mac) joins as the member with a fixture copy that has notes, without Overwrite, Rebuild or Check server requirements, and its notes upload
   - every onboarding step the first device passes through (including any "Create or connect to database" step) succeeds as the member. Each step is ticked pass or fail, and any admin-only prompt reopens this spec.
-  - notes created on it reach the database
+  - a note created on it afterwards reaches the database
   - a second device (iPhone, a new empty vault, with the ID-key recovery code) receives them
   - edits sync both ways
   - `scripts/check-couchdb-config` still passes
@@ -135,6 +141,13 @@ No real CouchDB, no running stack, no real env file. The TTY path runs under `sc
   The owner records the ticked checklist in the PR, with no secrets.
 - AC12 (all): `sdlc verify` ends with `verify: PASS` (shellcheck covers the new code, and `scripts/run-tests` runs `test/liquid-sync-vault.sh`).
 - AC13 (0013 R5): `git diff main | grep -iE 'password|passphrase|ts\.net|sls-id-v'` shows only placeholder text, variable names and fake test values.
+- AC14 (0013 R14, R15): cases in apply mode (`--password-stdin`, stdout redirected, no `script`):
+  - "apply fresh": nothing exists. Three PUTs in AC3's order, and the user body carries the supplied password. No password is on stdout or stderr. The last line is `vault add: changed`.
+  - "apply converged": everything exists, and the stub answers 200 to `GET /notes` as the user. No PUT, and the last line is `vault add: unchanged`.
+  - "apply new password": the stub answers 401 as the user. Exactly one PUT, to the user document with its `_rev`, `roles: []` and the new password. The output says "password updated", and the last line is `vault add: changed`.
+  - "apply bad password": an empty line, 15 characters, or a tab inside each exit 2 with no stub calls.
+  - "apply quoting": a password holding `"` and `\` reaches the stub's body as valid JSON that decodes to the same string. It appears in no argv.
+  - "apply dry run": with `--dry-run`, only GETs, and the last line is `vault add: would change` for a differing password.
 
 ## Open questions
 - [x] What exactly does LiveSync write when it initialises a database (version document, `_local` milestone, design documents)? Can `vault add` write it with curl at the pinned LiveSync commit, or does it need the pinned LiveSync CLI? — answered from source, not by a run. I read the pinned plugin (`70899e2`, `manifest.json` 1.0.52, `package.json` → `@vrtmrz/livesync-commonlib` 0.7.0) and the commonlib 0.7.0 package source:
@@ -151,7 +164,7 @@ No real CouchDB, no running stack, no real env file. The TTY path runs under `sc
 
 ## Standards applied
 - sdlc:security-baseline:
-  - 1, secrets: the password is printed only to a terminal, never in argv, logs or files
+  - 1, secrets: the password is printed only to a terminal in interactive mode and never in apply mode; never in argv, the environment, logs or files
   - 3, input: the name regex is checked before any URL or JSON is built; no string-built shell
   - 7, permissions: the per-vault user and its grant are listed under Areas of concern
   - 8, fail closed: refuse before writes, and no success on an unexpected status
@@ -160,6 +173,6 @@ No real CouchDB, no running stack, no real env file. The TTY path runs under `sc
   - one database per vault
   - secrets in env files and never printed in logs
   - tests in their own temp dir with fake credentials, never the stack
-  - "clients are sacred" (empty first device, no Overwrite)
+  - "clients are sacred" (fixture notes only on the first device until `migrate in`, no Overwrite)
   - "boring tech" (bash and curl only, no jq or Python)
 - Stack: `generic`, so there's no stack skill. There are no repo-local skills.

@@ -22,8 +22,9 @@ Phase 2: creating a vault on the server is still the hand-run curl steps in `doc
 0003 also found that LiveSync won't sync a fresh database as a member user. The first device has to initialise it with the server admin login and then switch to the member user. So today the admin password ends up on a client.
 
 ## Proposed outcome
-- `./liquid-sync vault add <vault>` creates the vault's database and its member user (no roles, a member of that database only) and sets `_security`. It also does LiveSync's database initialisation as the server admin. Every device then joins with the member user, the first one included. The admin login never goes to a client.
+- `./liquid-sync vault add <vault>` creates the vault's database and its member user (no roles, a member of that database only) and sets `_security`. It writes no LiveSync documents: the first device writes LiveSync's bookkeeping as the member when it joins (spec, decided 2026-12-06). Every device joins with the member user, the first one included. The admin login never goes to a client.
 - `vault add` generates the member password and prints it once on the terminal, along with what a device needs to join by hand: the server URL, the database name and the user name. Nothing secret is stored on the host, and the password never appears in logs, argv, the repo or `--dry-run` output.
+- With `--password-stdin`, `vault add` takes the password from the host tool's secret store instead, prints none, and converges the user to it, so an unattended apply can create and maintain vaults (decided 2026-12-06).
 - Run again on an existing vault, `vault add` reports each step as already in place and changes nothing. In particular it doesn't reset the password. `--dry-run` shows what it would do.
 - `./liquid-sync vault list` shows the vaults: the databases that have a liquid-sync member user, with document counts. No secrets.
 - A device joins by hand with those details plus its own E2EE passphrase, and syncs both ways with a device that's already joined. The joining steps go in a runbook.
@@ -46,7 +47,6 @@ Phase 2: creating a vault on the server is still the hand-run curl steps in `doc
 - `vault remove`. It deletes the server copy, so it waits until backup and restore exist (Phase 5). It needs its own item.
 - Setup URIs and QR codes (0014, parked until M2).
 - The archive mirror, replicator and archiver users, `archiver.env` and deploy keys (0021).
-- Resetting a lost member password. Until a command exists, it's a documented admin step.
 - Installing the stack on the Pi (the host tool).
 
 ## Open questions
