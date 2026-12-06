@@ -62,8 +62,7 @@ create_env_file() {
   grep -q '^COUCHDB_PASSWORD=' "$example" \
     || die "init: no COUCHDB_PASSWORD= line in $example"
 
-  # Every stage reads finite input, so nothing dies of SIGPIPE under pipefail.
-  pass="$(head -c 48 /dev/urandom | base64 | LC_ALL=C tr -dc 'A-Za-z0-9' | cut -c1-32)"
+  pass="$(random_password)"
   [ "${#pass}" -eq 32 ] || die "init: couldn't generate a password"
 
   trap cleanup_tmp_env EXIT
@@ -152,11 +151,7 @@ cmd_init() {
   fi
 
   # 3. Wait for CouchDB.
-  local user pass
-  user="$(env_value "$env_file" COUCHDB_USER)" || die "init: COUCHDB_USER not found in couchdb.env"
-  pass="$(env_value "$env_file" COUCHDB_PASSWORD)" || die "init: COUCHDB_PASSWORD not found in couchdb.env"
-  [ -n "$user" ] && [ -n "$pass" ] || die "init: COUCHDB_USER or COUCHDB_PASSWORD is empty in couchdb.env"
-  COUCH_AUTH="$(curl_auth_line "$user" "$pass")"
+  load_admin_env "$root" "init:"
   wait_for_couch "$url" "$timeout" \
     || die "init: CouchDB didn't answer at $url/_up within ${timeout}s"
   info "init: CouchDB is up at $url"

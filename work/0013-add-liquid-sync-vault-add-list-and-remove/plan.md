@@ -28,8 +28,9 @@ Each step leaves `sdlc verify` green. Tests land with the code they prove.
 - Set a `trap` that deletes every throwaway database and user the step creates, so they go even if a probe fails.
 - Admin credentials reach curl on stdin. Use `podman exec` with the container's `$COUCHDB_*` if the secrets hook blocks reading `couchdb.env`.
 
-- [ ] 1. **Shared helpers in `lib/common.sh`, and `init` on them.**
+- [x] 1. **Shared helpers in `lib/common.sh`, and `init` on them.**
   - First, settle the one fact the classifier depends on. Following **Local-stack safety** above (its `trap` deletes `shape-probe`), `PUT /shape-probe`, then `GET /shape-probe/_security`, then `DELETE /shape-probe`, all as the admin with credentials on stdin. Record CouchDB 3.5's default `_security` body in this plan. If the stack can't run, keep both shapes below and treat step 8 as the rework point.
+  - Recorded (2026-12-06, local stack, `couchdb:3.5`): a new database's `_security` is `{"members":{"roles":["_admin"]},"admins":{"roles":["_admin"]}}`. After a PUT of 0013 R3's body, GET returns it admins-first, exactly as written. Also captured for the stub's fixtures: `PUT` on an existing database is `412 {"error":"file_exists",…}`; a user document comes back as `{"_id","_rev","password_scheme","pbkdf2_prf","salt","iterations","derived_key","name","roles","type"}` in that order; `GET /_session` as a member is 200 with the right password and `401 {"error":"unauthorized",…}` with a wrong one; `GET /<db>` holds `doc_del_count` and nested `sizes`, `props` and `cluster` objects, so `json_num` anchors on the quoted key.
   - `couch_req AUTH_LINE METHOD URL PATH [EXTRA_CONFIG]`:
     - takes the curl `user = "…"` line as an explicit argument, so the admin's line (`$COUCH_AUTH`) or a member's line built inside a function in a `local` variable can be passed without exporting anything. No password ever enters curl's environment.
     - writes `AUTH_LINE`, then `EXTRA_CONFIG` (for example a `data-binary = "…"` line and `header = "Content-Type: application/json"`), to curl with `printf` on `--config -`
@@ -42,8 +43,10 @@ Each step leaves `sdlc verify` green. Tests land with the code they prove.
     - `json_str FIELD` (`_rev`)
     - `json_list OBJ LIST` (for example `members` `names`) prints the list's raw inner text
   - `json_escape` (backslash first, then `"`), used before `escape` for curl.
+  - `random_password`, `init`'s generator moved here in this step rather than step 4, so `init` switches to it in the same refactor.
+  - `user_no_roles BODY` and `user_extra_keys BODY` for the user document (a flat object with exactly one `"roles":[]`; the 0013 R7 key check), here beside the other extractors rather than in `liquid-sync`.
   - `security_class VAULT BODY` prints `ours`, `default` or `foreign`:
-    - first, any top-level key other than `admins` and `members`, or any key inside them other than `names` and `roles`, means `foreign`. A key scan strips the allowed keys and refuses if any `"[^"]*":` remains.
+    - first, the whole body must match a strict shape: an object of at most `admins` and `members` (each at most once), each an object of at most `names` and `roles` (each at most once), each an array of plain strings with no `\`. Anything else, including any other key, means `foreign`. (Built as an anchored whole-body regex rather than the key scan first planned: it also refuses duplicate keys and nested values, which a key scan misses.)
     - `ours`: exactly 0013 R3's lists, where a missing list (or a missing `admins`, or `{}`) counts as `[]`
     - `default`: every `names` list is empty and every `roles` list is `[]` or `["_admin"]`. That covers both `{}` and CouchDB 3's `{"members":{"roles":["_admin"]},"admins":{"roles":["_admin"]}}`.
     - anything else is `foreign`. That includes a body with a `\` or nested braces the extractor can't read: unparseable fails closed.
