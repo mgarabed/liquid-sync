@@ -5,8 +5,9 @@ through syncing a copy of the fixture vault from Obsidian with Self-hosted
 LiveSync. Use it to prove `config/20-livesync.ini` works before changing it or
 upgrading the plugin. Never point it at a real vault.
 
-Phase 2's `vault add` will replace the setup section. Until then, these are the
-steps.
+The setup uses `./liquid-sync vault add`. To join devices the way a real
+vault does, with the vault's own login from the start, follow
+[add-device.md](add-device.md) instead of the manual checklist here.
 
 The same steps work against a real host over HTTPS. [Over HTTPS through
 svc:liquid-sync](#over-https-through-svcliquid-sync) lists what changes, and
@@ -18,8 +19,9 @@ stack before the host tool could install it.
 - The stack is up and its config checks clean: run `./liquid-sync init`
   (see the README's "Run locally"). It ends with `init: done`.
 - Run the shell steps below in **bash**. zsh's `read -p` does something else.
-- Pick a throwaway secret for the test user. You'll type it into Obsidian, so
-  avoid `"` and `\` (the helpers below don't escape them).
+- Pick a throwaway secret for the test user, 16 or more characters. You'll
+  type it into Obsidian, so avoid `"` and `\` (the helpers below don't escape
+  them).
 
 ## Setup
 
@@ -44,28 +46,19 @@ as_admin()  { printf 'user = "%s:%s"\n' "$ADMIN_USER" "$ADMIN_PASS" | curl -sS -
 as_tester() { printf 'user = "livesync-test:%s"\n' "$TEST_PASS" | curl -sS --config - -w '\nHTTP %{http_code}\n' "$@"; }
 ```
 
-Then create the database, the user, and the database's member list. Each step
-is idempotent. A second run gives `412` (database exists) and `409` (user
-exists), and `_security` is simply rewritten (`200`).
+Then create the database, the user, and the database's member list with
+`vault add`. It reads `couchdb.env` itself and takes the test user's password
+on stdin, so nothing secret is printed or in argv. Run it again and it reports
+each part as in place.
 
 ```bash
-# 1. The database, created by the server admin.
-as_admin -X PUT "$COUCH/livesync-test"
-
-# 2. The user. No roles, so it's not a server admin. The body travels in the
-#    same curl config on stdin as the admin login, so no secret is in argv.
-#    (Not a <(...) process substitution: macOS's bash 3.2 closes its file
-#    before curl can read it.)
-printf 'user = "%s:%s"\ndata-binary = "{\\"name\\":\\"livesync-test\\",\\"password\\":\\"%s\\",\\"roles\\":[],\\"type\\":\\"user\\"}"\n' "$ADMIN_USER" "$ADMIN_PASS" "$TEST_PASS" \
-  | curl -sS --config - -w '\nHTTP %{http_code}\n' -X PUT -H 'Content-Type: application/json' \
-    "$COUCH/_users/org.couchdb.user:livesync-test"
-
-# 3. Make the user a member of this database only. A 404 here means the
-#    database doesn't exist: run step 1 first.
-as_admin -X PUT "$COUCH/livesync-test/_security" \
-  -H 'Content-Type: application/json' \
-  -d '{"admins":{"names":[],"roles":[]},"members":{"names":["livesync-test"],"roles":[]}}'
+printf '%s\n' "$TEST_PASS" | ./liquid-sync vault add livesync-test --password-stdin
 ```
+
+Against a host over HTTPS, run it from a checkout on the host, so it reads
+the host's own `couchdb.env` and talks to `http://127.0.0.1:5984` there. Pipe
+`TEST_PASS` to it the same way (over `ssh <host>` is fine: stdin isn't
+logged).
 
 ### Check the user is confined to its database
 
@@ -152,8 +145,9 @@ paste it anywhere.
    database needs a server admin. A members-only user, or even an admin of
    just that database, can't do it. The new database comes back with the
    default admin-only `_security`, so the test user has lost its access.
-8. Give `livesync-test` its access back by re-running setup step 3 (the
-   `_security` members PUT). It's idempotent.
+8. Give `livesync-test` its access back by re-running the setup's `vault add`.
+   It sees the admin-only `_security` that Overwrite left, and puts the member
+   back.
 9. In LiveSync's settings, change the remote login to `livesync-test` and its
    secret. Keep the URL and the database.
    - If it offers to rebuild, fetch or overwrite, **decline**. The database is

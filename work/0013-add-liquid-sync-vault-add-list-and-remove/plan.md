@@ -104,7 +104,7 @@ Each step leaves `sdlc verify` green. Tests land with the code they prove.
   - For each: `security_class` must be `ours`, the user must exist with `roles` `[]`, and `doc_count` comes from `GET /<db>`.
   - It prints a `vault<TAB>docs` header and rows, or `no vaults`.
   - Cases "list" (including `ghost` and `notes-archive`) and "list empty".
-- [ ] 7. **Docs.**
+- [x] 7. **Docs.**
   - Write `docs/runbooks/add-device.md`, built from `local-sync-test.md`'s Mac checklist and iPhone section, changed to 0013's flow:
     - the first device uses the member login, with fixture notes only, and never Overwrite, Rebuild or Check server requirements
     - later devices start from a new empty vault, fetch, and import the ID-key recovery code
