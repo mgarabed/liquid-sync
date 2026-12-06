@@ -117,7 +117,9 @@ meaning, never an Overwrite.
      current configuration", which falls back to legacy IDs). Then choose
      **Show current recovery code** and **Copy recovery code**, and store
      the recovery code (it starts `sls-id-v`) in your password manager with
-     the vault's other secrets.
+     the vault's other secrets. If onboarding doesn't show those two
+     options, go on, and copy the code from this device's LiveSync settings
+     before you join the next device.
    - **Every later device:** choose **Set an ID key**, then **Import an ID
      recovery code**, and paste the first device's code.
    - The recovery code is a secret, like the passphrase. Never put it in a
@@ -131,16 +133,37 @@ meaning, never an Overwrite.
    "Access forbidden". That says nothing about the login.
    - [ ] Not run, and onboarding went on without it.
 8. When asked how to start, take the option that **fetches from the
-   remote**. **Never** choose **Overwrite Server**, **Rebuild** or
-   **Initialise Server**: they delete the database and create it again,
-   which needs the admin, and the vault is already set up. When onboarding
-   says to restart, restart the whole app.
+   remote** (**Restart and fetch data**). **Never** choose **Overwrite
+   Server**, **Rebuild** or **Initialise Server**: they delete the database
+   and create it again, which needs the admin, and the vault is already set
+   up. After the restart, two dialogs ask what to do with **this device's**
+   files. Neither touches the server:
+   - **Data retrieval scheduled**: choose **Overwrite all with remote
+     files**. It overwrites the local files, and the vault is new and
+     empty.
+   - **How to handle extra existing local files?**: choose **Delete local
+     files if not on remote**. It removes Obsidian's starter note, which
+     would otherwise upload as the vault's first note. On a device that
+     already has notes, this would delete them: that's why every device
+     joins from a new, empty vault.
+
+   Then a run of notices reports the fetch. "Older Self-hosted LiveSync
+   versions detected: 1.0.52" is the host's setup run, which counts as a
+   device in the vault's records. It's a warning only: ignore it, and
+   remove nothing under **Review devices**.
    - [ ] The fetch completed as the vault's user.
    - [ ] Nothing offered only Overwrite Server, Rebuild or Initialise as the
      way on.
 9. Set **Sync Mode** to `LiveSync`, then turn off **Sync on Save** and **Sync
    on Startup** under Sync Settings. Run **Self-hosted LiveSync: Sync now**
-   from the command palette if sync stays paused.
+   from the command palette if sync stays paused. The fetch turns automatic
+   sync off, so until this step nothing on the device uploads.
+
+   `LiveSync` keeps a connection open and downloads other devices' edits
+   as they happen (on iOS, while Obsidian is open). The "on events" modes
+   sync only when something happens on this device, such as a save, so
+   with **Sync on Save** on, its own edits go up every few seconds, but
+   other devices' edits arrive only at its next event.
 
 If any step asks for something only an admin can do, stop and don't work
 around it with the admin login: note the step.
