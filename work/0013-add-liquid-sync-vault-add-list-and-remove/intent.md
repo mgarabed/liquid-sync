@@ -13,7 +13,7 @@ pr:
 source: 0007
 depends: 0012
 milestone: on
-spec_hash: requirements=856af84535c5;acceptance-criteria=f299eb05e6bc;areas-of-concern=2851e27ea9c8
+spec_hash: requirements=bc5fa902753b;acceptance-criteria=b8d1fdca9702;areas-of-concern=877129250f63
 started: 2026-12-06T15:35:34+00:00
 ---
 # Intent: Add liquid-sync vault add and list
